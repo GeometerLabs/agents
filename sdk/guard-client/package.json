@@ -4,18 +4,17 @@
   "license": "Apache-2.0",
   "type": "module",
   "description": "Zero-dependency TypeScript/ESM client for BYO agents calling geo-guard: credentials.env auto-reload, 202 approval polling, and fail-closed 403/504 errors.",
-  "main": "./index.ts",
-  "types": "./index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./index.ts",
-      "import": "./index.ts",
-      "default": "./index.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./package.json": "./package.json"
   },
   "files": [
-    "index.ts",
+    "dist",
     "README.md",
     "LICENSE"
   ],
@@ -42,6 +41,8 @@
     "access": "public"
   },
   "scripts": {
+    "build": "node scripts/build.ts",
+    "prepack": "npm run build",
     "test": "node --test test/",
     "pack": "node scripts/verify-pack.ts",
     "pack:dry-run": "npm pack --dry-run"
