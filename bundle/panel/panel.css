@@ -21,7 +21,7 @@ button.btn.danger.primary { background: var(--bad); color: #fff; }
 .shopcard .name { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
 .shopcard .meta { color: var(--muted); font-size: 15px; margin-top: 2px; }
 .state { display: inline-block; padding: 3px 12px; border-radius: 14px; font-weight: 700; background: var(--green-tint); color: var(--green-dark); }
-.state.attention, .state.stopping { background: var(--amber-bg); color: var(--amber-ink); } .state.stopped { background: #fbe0e0; color: var(--bad); } .state.unknown, .state.setting-up { background: #eef1ef; color: var(--muted); }
+.state.attention, .state.stopping { background: var(--amber-bg); color: var(--amber-ink); } .state.stopped { background: #fbe0e0; color: var(--bad); } .state.unknown, .state.setting-up, .state.waiting { background: #eef1ef; color: var(--muted); }
 .big { font-size: 22px; line-height: 1.35; }
 .notice { background: var(--green-tint); border: 1.5px solid var(--green); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; }
 .note { color: var(--muted); font-size: 15px; }
@@ -136,6 +136,8 @@ ul.moods img { width: 100%; max-width: 96px; height: auto; border-radius: 12px; 
 .terms-box h3 { font-size: 16px; margin: 12px 0 4px; color: var(--ink); }
 .terms-box ul { padding-left: 20px; margin: 6px 0; }
 .terms-box hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.terms-summary h2 { margin-top: 0; }
 .activation-banner { border-width: 2px; padding: 14px 16px; }
 .activation-banner.live { background: var(--green-tint); border-color: var(--green); }
-.activation-banner.queued { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber-ink); }
+.activation-banner.waiting, .activation-banner.attention { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber-ink); }
+.activation-banner.stopped { background: #fbe0e0; border-color: var(--bad); color: var(--bad); }

@@ -25,7 +25,7 @@ import type { LeaveView } from "./leave.ts";
 import { html, raw } from "./html.ts";
 import type { Raw } from "./html.ts";
 import type { PlanView } from "./plan.ts";
-import { MAX_PANEL_APPROVERS } from "./setup.ts";
+import { draftHasWhatsApp, MAX_PANEL_APPROVERS } from "./setup.ts";
 import { formatInr } from "../../modules/language/format.ts";
 import type { Obligation } from "../../modules/unfinished/index.ts";
 import { dayWords } from "./licence.ts";
@@ -71,6 +71,14 @@ export const csrf = (c: Ctx) => html`<input type="hidden" name="_csrf" value="${
 /** The link to the shop's papers page (views-papers.ts). Hindi, Malayalam and Kannada machine-written, waiting for native review. */
 const PAPERS_LINK: Record<Language, string> = { en: "Statements, case records and the agent's paper", hi: "विवरण, मामलों के रिकॉर्ड और एजेंट का काग़ज़", ml: "വിവരങ്ങൾ, കേസ് രേഖകൾ, ഏജന്റിന്റെ രേഖ", kn: "ವಿವರಗಳು, ಪ್ರಕರಣ ದಾಖಲೆಗಳು ಮತ್ತು ಏಜೆಂಟ್ ಕಾಗದ" };
 const roleWord = (c: Ctx, role: "builder" | "partner") => c.w.roles[role];
+
+/** Localized note shown on Step 3 when a shop can launch Web+UPI-only without an owner WhatsApp number. */
+const OWNER_OPTIONAL_NOTE: Record<Language, string> = {
+  en: "Optional for Web + UPI-only shops (required only if you connect WhatsApp on the next step).",
+  hi: "वेब + UPI-केवल दुकानों के लिए वैकल्पिक (अगले चरण में WhatsApp जोड़ने पर ही ज़रूरी)।",
+  ml: "വെബ് + UPI മാത്രം ഉള്ള കടകൾക്ക് ഇത് നിർബന്ധമല്ല (അടുത്ത ഘട്ടത്തിൽ WhatsApp കണക്റ്റ് ചെയ്യുമ്പോൾ മാത്രം മതി).",
+  kn: "ವೆಬ್ + UPI ಮಾತ್ರ ಇರುವ ಅಂಗಡಿಗಳಿಗೆ ಇದು ಕಡ್ಡಾಯವಲ್ಲ (ಮುಂದಿನ ಹಂತದಲ್ಲಿ WhatsApp ಸಂಪರ್ಕಿಸಿದರೆ ಮಾತ್ರ ಅಗತ್ಯ).",
+};
 
 // The one page shell (head, nav, language switch, footer) every other page goes through, so the style, the escaping and the "no JavaScript needed" rule live in one place. `nav: false` is for signed-out pages.
 export function layout(c: Ctx, title: string, body: Raw, options: { nav?: boolean; refreshSeconds?: number } = {}): string {
@@ -368,7 +376,7 @@ function ownSummaryBlock(c: Ctx, v: ShopView): Raw {
   const f = v.own!.summary;
   return html`<ul class="plain">
   <li class="info"><span class="mark">·</span><span><b>${f.heading}</b><br>${f.lines.map((b) => html`${b}<br>`)}</span></li>
-  <li class="info"><span class="mark">·</span><span>${w.summaryLanguages}: ${f.languages}<br>${w.summaryOwner}: ${f.owner}</span></li>
+  <li class="info"><span class="mark">·</span><span>${w.summaryLanguages}: ${f.languages}${f.owner ? html`<br>${w.summaryOwner}: ${f.owner}` : ""}</span></li>
 </ul>
 <h3>${f.rulesHeading}</h3>`;
 }
@@ -437,7 +445,7 @@ ${v.summary ? html`<ul class="plain">
   <li class="info"><span class="mark">·</span><span><b>${w.summaryServices}</b><br>${v.summary.services.map((s) => html`${s}<br>`)}</span></li>
   <li class="info"><span class="mark">·</span><span><b>${w.summaryHours}</b><br>${v.summary.hours.map((s) => html`${s}<br>`)}</span></li>
   <li class="info"><span class="mark">·</span><span>${v.summary.deposit}<br>${v.summary.cancel}</span></li>
-  <li class="info"><span class="mark">·</span><span>${w.summaryLanguages}: ${v.summary.languages}<br>${w.summaryOwner}: ${v.summary.owner}</span></li>
+  <li class="info"><span class="mark">·</span><span>${w.summaryLanguages}: ${v.summary.languages}${v.summary.owner ? html`<br>${w.summaryOwner}: ${v.summary.owner}` : ""}</span></li>
 </ul>` : ""}
 <ul class="plain">${v.limitsText.map((t) => html`<li><span class="mark">✓</span><span>${t}</span></li>`)}</ul>
 <form method="post" action="/shops/${v.id}/edit">${csrf(c)}<button class="btn" type="submit">${w.settingsEdit}</button></form>
@@ -575,7 +583,7 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
   // a shop that started from a trade (presets.ts): its first form is full of example prices, and says so
   const prefilled = step === "business" && d.trade?.preset && !d.editing ? html`<p class="note">${presetWords(c.w).prefillNote}</p>` : "";
   const importNotice = step === "business" && d.quickImportNotice ? html`<div class="notice" role="status"><p><b>Quick Import prefilled ${d.quickImportNotice.imported} row(s) for review.</b> Nothing is saved until you click Next and Save.</p>${d.quickImportNotice.warnings.length > 0 ? html`<ul>${d.quickImportNotice.warnings.map((x) => html`<li>${x}</li>`)}</ul>` : ""}${d.quickImportNotice.skipped.length > 0 ? html`<p class="note">Skipped ${d.quickImportNotice.skipped.length} line(s): ${d.quickImportNotice.skipped.slice(0, 5).map((x) => `line ${x.line} (${x.reason})`).join("; ")}</p>` : ""}</div>` : "";
-  const head = html`${wizardBar(step === "accounts" ? 4 : 3)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${importNotice}${prefilled}`;
+  const head = html`${wizardBar(step === "accounts" ? 4 : 3, c.lang)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${importNotice}${prefilled}`;
   const back = v.now > 0 ? html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a> ` : "";
   const next = html`<button class="btn primary" type="submit">${c.w.common.next}</button>`;
   const shared = { csrf: csrf(c), text };
@@ -627,7 +635,7 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
   <label class="field"><span>${s.main}</span><select name="primary">${options.map((o) => html`<option value="${o.code}" ${o.code === d.primaryLanguage ? raw("selected") : ""}>${o.label}</option>`)}</select></label>
   <div class="field"><span>${s.also}</span><div class="days">${options.map((o) => html`<label><input type="checkbox" name="lang_${o.code}" ${d.otherLanguages.includes(o.code) ? raw("checked") : ""}> ${o.label.split(" · ")[0]}</label>`)}</div><p class="help">${s.hint}</p></div>
   <label class="field"><span>${s.ownerLanguage}</span><select name="ownerLanguage">${options.map((o) => html`<option value="${o.code}" ${o.code === d.ownerLanguage ? raw("selected") : ""}>${o.label}</option>`)}</select></label>
-  ${text(s.ownerNumber, "ownerNumber", d.ownerNumber, { type: "tel", mode: "tel", max: 30, help: d.template === "listings" ? listingsWords(c.w).languages.ownerNumberHelp : s.ownerNumberHelp })}
+  ${text(s.ownerNumber, "ownerNumber", d.ownerNumber, { type: "tel", mode: "tel", max: 30, help: d.template === "listings" ? listingsWords(c.w).languages.ownerNumberHelp : !draftHasWhatsApp(d) ? `${OWNER_OPTIONAL_NOTE[c.lang]} ${s.ownerNumberHelp}` : s.ownerNumberHelp })}
   ${d.template === "listings" ? "" : html`<h2>${s.approversTitle}</h2><p class="help">${s.approversHelp}</p>
   ${Array.from({ length: MAX_PANEL_APPROVERS }, (_, i) => { const p = d.approvers?.[i]; return html`<div class="row">${text(s.approverNumber(i + 1), `approver_${i}`, p?.whatsapp ?? "", { type: "tel", mode: "tel", max: 30 })}<label class="field"><span>${s.approverLanguage}</span><select name="approverLang_${i}">${options.map((o) => html`<option value="${o.code}" ${o.code === (p?.language ?? d.ownerLanguage) ? raw("selected") : ""}>${o.label}</option>`)}</select></label></div>`; })}
   ${text(s.twoAbove, "twoAbove", d.twoAboveInr ?? "", { mode: "numeric", max: 9, help: s.twoAboveHelp })}`}
@@ -745,7 +753,7 @@ export function setupChecksPage(c: Ctx, v: ChecksView): string {
   const k = w.checks;
   const d = v.draft;
   const upiWarn = d.upiWarnings && d.upiWarnings.length > 0 ? html`<div class="notice warn" role="status"><p><b>Check the UPI ID before saving:</b></p><ul>${d.upiWarnings.map((x) => html`<li>${x}</li>`)}</ul></div>` : "";
-  const head = html`${wizardBar(5)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${upiWarn}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
+  const head = html`${wizardBar(5, c.lang)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${upiWarn}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
   const hand = v.checks?.hand;
   const back = html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a>`;
   // a listings-only shop has no hand check, no connections and no go-live paper: its last step says what it is, saves it, and points the Operator at the owner's first sign-in
@@ -766,7 +774,6 @@ export function setupChecksPage(c: Ctx, v: ChecksView): string {
     // 25 Nov 2026: the WhatsApp templates warn here and never hold "Ready to go live" back (wa-templates.ts)
     ...((l) => (l ? [row(l.state, html`${l.text}`)] : []))(v.waTemplates ? waChecksLine(c.lang, v.waTemplates) : undefined),
   ];
-  const refreshOpt = v.ready && v.activation?.state === "queued" ? { refreshSeconds: 15 } : {};
   return layout(c, w.steps.checks, html`${head}
 <div class="notice" role="status">${k.saved}</div>
 ${v.ready && v.activation ? activationBanner(c, v.activation) : ""}
@@ -781,7 +788,7 @@ ${v.ready
     ? html`<div class="notice"><p class="big">${k.ready}</p><p class="note">${k.switchOn}</p>${v.certificate ? html`<a class="btn primary" href="${v.certificate}">${k.certificate}</a>` : ""}</div>`
     : v.unmet.length > 0 ? html`<p class="big">${k.notReady(v.unmet.length)}</p>` : html`<form method="post" action="/setup/${d.id}/ready">${csrf(c)}<button class="btn primary wide" type="submit">${k.readyButton}</button></form>`}
 ${v.shopId ? html`<p><a href="/shops/${v.shopId}">${c.w.nav.shops}</a></p>` : ""}
-<p>${back}</p>`, refreshOpt);
+<p>${back}</p>`);
 }
 
 /** The limits to show on the checks page: Bookings' seven sentences, or a Fees or Orders shop's lines (the certificate's own words). */

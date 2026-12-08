@@ -7,7 +7,7 @@ import { batchName, validateSettings } from "../../templates/education/fees/src/
 import type { Settings } from "../../templates/education/fees/src/settings.ts";
 import { limitLinesOf, limitsOf } from "../../templates/education/fees/report/certificate.ts";
 import { payeeProblem, vpaProblem } from "../../modules/payments/providers/index.ts";
-import { approversDraftOf, approversFromDraft, newPayment, normalizePhone, PREVIEW_PAYMENT, paymentBlock, paymentFromSettings, paymentModuleOf, whatsappDraftOf } from "./setup.ts";
+import { approversDraftOf, approversFromDraft, newPayment, normalizePhone, ownerNumberDisplay, ownerWhatsappForSettings, PREVIEW_PAYMENT, paymentBlock, paymentFromSettings, paymentModuleOf, whatsappDraftOf } from "./setup.ts";
 import type { Body, Built, Draft, StepResult } from "./setup.ts";
 import type { ShopMeta } from "./shops.ts";
 import type { Template } from "./templates.ts";
@@ -107,7 +107,7 @@ export function feesDraftFromShop(id: string, accountId: string, templateId: str
   const timetable = s.batches.flatMap((b) => (s.classes?.timetable[b.id] ?? []).map((c) => `${batchName(b, first)}, ${DAY_SHORT[c.day]}, ${String(c.hour).padStart(2, "0")}:${String(c.minute).padStart(2, "0")}, ${c.minutes}`)).join("\n");
   return {
     id, accountId, template: templateId, createdAt: now, shopId, editing: true, saved: true, form: { ...emptyShopForm(), name: s.name }, windowHours: "",
-    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: s.owner.whatsapp,
+    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: ownerNumberDisplay(s.owner.whatsapp),
     ...approversDraftOf(s.approvers),
     whatsapp: whatsappDraftOf(meta, runtime),
     calendar: { id: "" }, gateway: { mode: meta.gateway?.mode ?? "live", keyId: meta.gateway?.keyId ?? "" }, payment: paymentFromSettings(s.payment), expectedBookings: "", done: Number.MAX_SAFE_INTEGER,
@@ -216,7 +216,7 @@ function buildCreditSettings(draft: Draft, example: Settings, saved?: unknown): 
     partPayments: { allowed: fees.partAllowed, minInr: fees.partAllowed ? whole(fees.partMin) : 100 },
     refund: { limitInr: whole(fees.refund) },
     payment,
-    owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage },
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage },
     ...approversFromDraft(draft),
   };
   const written = saved === undefined ? raw : keepHidden(raw, saved, KEEP.fees);
@@ -366,7 +366,7 @@ export function buildFeesSettings(draft: Draft, example: Settings, saved?: unkno
     partPayments: { allowed: fees.partAllowed, minInr: fees.partAllowed ? whole(fees.partMin) : Math.min(...rows.map((b) => whole(b.fee)), 100) },
     waiver: { limitInr: whole(fees.waiver) }, refund: { limitInr: whole(fees.refund) },
     payment,
-    owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage },
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage },
     ...approversFromDraft(draft),
     ...(classes ? { classes } : {}),
   };

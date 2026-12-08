@@ -14,6 +14,7 @@ import { html, raw } from "./html.ts";
 import type { Raw } from "./html.ts";
 import type { Helpers } from "./views-fees.ts";
 import type { Ctx, TemplateActivity, TemplateMessages, TemplateSummary } from "./views.ts";
+import { ownerNumberDisplay } from "./setup.ts";
 import type { Draft } from "./setup.ts";
 
 const ordersOf = (d: Draft): OrdersForm => (d as unknown as { orders: OrdersForm }).orders;
@@ -81,7 +82,7 @@ export function summaryOrders(c: Ctx, s: Settings): TemplateSummary {
       s.delivery ? `${w.delivery}: ${slotText(s.delivery.slots, language)} · ${s.delivery.area.join(", ")}` : w.noDelivery,
     ],
     languages: s.languages.map((l) => languageOptions().find((o) => o.code === l)?.label.split(" · ")[0] ?? l).join(", "),
-    owner: s.owner.whatsapp,
+    owner: ownerNumberDisplay(s.owner.whatsapp),
   };
 }
 

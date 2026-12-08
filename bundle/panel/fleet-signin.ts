@@ -30,7 +30,7 @@ const SKEW_S = 60;
 export const MAX_LIFE_S = 900;
 
 export type TicketProblem = "shape" | "not-set-up" | "unknown-key" | "signature" | "payload" | "audience" | "expired" | "early" | "too-long" | "used";
-export interface Ticket { partner: string; jti: string; exp: number }
+export interface Ticket { partner: string; jti: string; exp: number; termsVersion?: string; termsAcceptedAt?: string }
 
 /** What this server is to fleet, read from geometer.json when a ticket arrives (so a server paired after the panel started is seen): the pinned keys and its id. */
 export function readFleetIdentity(serverDir: string): { keys: Buffer[]; audience: string } | undefined {
@@ -63,7 +63,20 @@ export function checkTicket(ticket: string, o: { keys: readonly Buffer[]; audien
   if (exp - iat > MAX_LIFE_S || exp <= iat) return { ok: false, problem: "too-long" };
   if (iat > o.nowS + SKEW_S) return { ok: false, problem: "early" };
   if (exp + SKEW_S <= o.nowS) return { ok: false, problem: "expired" };
-  return { ok: true, ticket: { partner: p.sub, jti: p.jti, exp } };
+  if (p.terms_version !== undefined && (typeof p.terms_version !== "string" || p.terms_version.trim() === "" || p.terms_version.length > 64)) return { ok: false, problem: "payload" };
+  if (p.terms_accepted_at !== undefined && (typeof p.terms_accepted_at !== "string" || p.terms_accepted_at.trim() === "" || p.terms_accepted_at.length > 64 || !Number.isFinite(Date.parse(p.terms_accepted_at)))) return { ok: false, problem: "payload" };
+  const termsVersion = typeof p.terms_version === "string" ? p.terms_version.trim() : undefined;
+  const termsAcceptedAt = termsVersion && typeof p.terms_accepted_at === "string" ? new Date(Date.parse(p.terms_accepted_at)).toISOString() : undefined;
+  return {
+    ok: true,
+    ticket: {
+      partner: p.sub,
+      jti: p.jti,
+      exp,
+      ...(termsVersion ? { termsVersion } : {}),
+      ...(termsAcceptedAt ? { termsAcceptedAt } : {}),
+    },
+  };
 }
 
 /** The tickets already spent, by the sha256 of their `jti`, each kept until its ticket would have run out anyway. In the panel's store (encrypted in hosted mode). */

@@ -278,6 +278,7 @@ export interface TermsAcceptancePayload {
   handle: string;
   role: "builder" | "partner";
   accepted_by: string;
+  source?: "panel" | "fleet";
 }
 
 export interface TermsAcceptanceRecord extends TermsAcceptancePayload {
@@ -356,6 +357,10 @@ export function verifyTermsAcceptanceLog(filePath: string, vault: Vault = plainV
       errors.push(`line ${lineNo}: broken hash chain (expected prev_hash ${expectedPrev})`);
       return;
     }
+    if (parsed.source !== undefined && parsed.source !== "panel" && parsed.source !== "fleet") {
+      errors.push(`line ${lineNo}: unexpected source (${String(parsed.source)})`);
+      return;
+    }
     const payload: TermsAcceptancePayload = {
       schema: 1,
       seq: parsed.seq,
@@ -367,6 +372,7 @@ export function verifyTermsAcceptanceLog(filePath: string, vault: Vault = plainV
       handle: parsed.handle,
       role: parsed.role,
       accepted_by: parsed.accepted_by,
+      ...(parsed.source ? { source: parsed.source } : {}),
     };
     const canonical = canonicalJson(payload);
     const expectedHash = `sha256:${sha256Hex(canonical)}`;
@@ -435,22 +441,26 @@ export function createTermsAcceptances(o: {
       const latest = this.latestFor(accountId);
       return Boolean(latest && latest.terms_sha256 === doc.sha256);
     },
-    record(input: { accountId: string; handle: string; role: "builder" | "partner"; acceptedBy: string }): TermsAcceptanceRecord {
+    record(input: { accountId: string; handle: string; role: "builder" | "partner"; acceptedBy: string; acceptedAt?: string; source?: "panel" | "fleet" }): TermsAcceptanceRecord {
       const acceptedBy = input.acceptedBy.replace(/\s+/gu, " ").trim().slice(0, 120);
       if (acceptedBy === "") throw new Error("Your name is required to record terms acceptance.");
       const existing = readAll();
       const last = existing.at(-1);
+      const acceptedAt = input.acceptedAt && Number.isFinite(Date.parse(input.acceptedAt))
+        ? new Date(Date.parse(input.acceptedAt)).toISOString()
+        : new Date(now()).toISOString();
       const payload: TermsAcceptancePayload = {
         schema: 1,
         seq: (last?.seq ?? 0) + 1,
         prev_hash: last?.entry_hash ?? GENESIS_HASH,
         terms_version: doc.version,
         terms_sha256: doc.sha256,
-        accepted_at: new Date(now()).toISOString(),
+        accepted_at: acceptedAt,
         account: input.accountId,
         handle: input.handle,
         role: input.role,
         accepted_by: acceptedBy,
+        ...(input.source ? { source: input.source } : {}),
       };
       const sealed = signPayload(payload, key());
       const entry: TermsAcceptanceRecord = { ...payload, ...sealed };

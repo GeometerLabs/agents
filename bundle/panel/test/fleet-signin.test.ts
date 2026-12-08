@@ -76,6 +76,15 @@ test("fleet's fixed ticket is good here, and each way of getting it wrong is ref
   assert.equal((now({ sub: "Not An Id" }) as { problem: string }).problem, "payload");
   assert.equal((now({ jti: "short" }) as { problem: string }).problem, "payload");
   assert.equal((now({ v: 2 }) as { problem: string }).problem, "payload");
+  // optional terms_version and terms_accepted_at are parsed when valid and refused when malformed
+  const withTerms = now({ terms_version: "1.0-2026-12-08", terms_accepted_at: "2026-12-08T10:00:00Z" });
+  assert.equal(withTerms.ok, true);
+  if (withTerms.ok) {
+    assert.equal(withTerms.ticket.termsVersion, "1.0-2026-12-08");
+    assert.equal(withTerms.ticket.termsAcceptedAt, "2026-12-08T10:00:00.000Z");
+  }
+  assert.equal((now({ terms_version: "" }) as { problem: string }).problem, "payload");
+  assert.equal((now({ terms_version: "1.0-2026-12-08", terms_accepted_at: "not-a-date" }) as { problem: string }).problem, "payload");
 });
 
 test("the server's identity comes from geometer.json: fleet's id for it, else its own; no pinned key means no geometer.dev sign-in", async () => {

@@ -11,10 +11,9 @@ import { limitLinesOf, limitsOf } from "../../templates/commerce/stock-orders/re
 import { validateSettings, nameIn } from "../../templates/commerce/stock-orders/src/settings.ts";
 import type { Settings } from "../../templates/commerce/stock-orders/src/settings.ts";
 import { idsFrom } from "./fees.ts";
-import { newPayment } from "./setup.ts";
+import { newPayment, ownerNumberDisplay, ownerWhatsappForSettings, whatsappDraftOf } from "./setup.ts";
 import type { Body, Built, Draft, StepResult } from "./setup.ts";
 import type { ShopMeta } from "./shops.ts";
-import { whatsappDraftOf } from "./setup.ts";
 import type { Template } from "./templates.ts";
 import type { Words } from "./words.ts";
 import { KEEP, keepHidden } from "./keep.ts";
@@ -184,7 +183,7 @@ export function stockDraftFromShop(id: string, accountId: string, templateId: st
   }).join("\n");
   return {
     id, accountId, template: templateId, createdAt: now, shopId, editing: true, saved: true, form: { ...emptyShopForm(), name: s.name }, windowHours: "",
-    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: s.owner.whatsapp, whatsapp: whatsappDraftOf(meta, runtime),
+    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: ownerNumberDisplay(s.owner.whatsapp), whatsapp: whatsappDraftOf(meta, runtime),
     calendar: { id: "" }, gateway: { mode: "live", keyId: "" }, payment: newPayment(), expectedBookings: "", done: Number.MAX_SAFE_INTEGER,
     stock: { address: s.address ?? "", suppliers, catalogue, maxPerOrderInr: String(s.limits.maxPerOrderInr), monthlyBudgetInr: String(s.limits.monthlyBudgetInr), keep: { ids } } satisfies StockForm,
   } as Draft;
@@ -268,7 +267,7 @@ export function buildStockSettings(draft: Draft, _example: Settings, saved?: unk
   const idOf = (list: string[], ids: string[], n: string) => ids[list.findIndex((x) => x.toLowerCase() === n.toLowerCase())];
   const raw = {
     name: draft.form.name, ...(f.address !== "" ? { address: f.address } : {}), timezone: (saved as { timezone?: string } | undefined)?.timezone ?? "Asia/Kolkata", languages,
-    owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage },
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage },
     items: itemNames.map((n, i) => ({ id: itemIds[i], names: named(n) })), units: unitNames.map((n, i) => ({ id: unitIds[i], names: named(n) })),
     suppliers: sup.map((x, i) => ({ id: supplierIds[i], name: x.name, aliases: [], whatsapp: x.number, language: languages[0], approved: true })),
     catalogue: rows.map((r) => ({
@@ -332,7 +331,7 @@ export function summaryStock(c: Ctx, s: Settings) {
     lines: [
       ...s.catalogue.map((l) => `${nameIn(s.items.find((i) => i.id === l.item)!.names, language)} · ${s.suppliers.find((x) => x.id === l.supplier)!.name} · ${nameIn(s.units.find((u) => u.id === l.unit)!.names, language)} · ${formatInr(l.priceInr)}`),
     ],
-    languages: s.languages.join(", "), owner: s.owner.whatsapp,
+    languages: s.languages.join(", "), owner: ownerNumberDisplay(s.owner.whatsapp),
   } satisfies TemplateSummary;
 }
 

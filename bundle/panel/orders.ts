@@ -10,7 +10,7 @@ import { limitLinesOf, limitsOf } from "../../templates/commerce/orders/report/c
 import { itemName, validateSettings } from "../../templates/commerce/orders/src/settings.ts";
 import type { Settings, Slot } from "../../templates/commerce/orders/src/settings.ts";
 import { idsFrom } from "./fees.ts";
-import { approversDraftOf, approversFromDraft, newPayment, PREVIEW_PAYMENT, paymentBlock, paymentFromSettings, paymentModuleOf, whatsappDraftOf } from "./setup.ts";
+import { approversDraftOf, approversFromDraft, newPayment, ownerNumberDisplay, ownerWhatsappForSettings, PREVIEW_PAYMENT, paymentBlock, paymentFromSettings, paymentModuleOf, whatsappDraftOf } from "./setup.ts";
 import type { Body, Built, Draft, StepResult } from "./setup.ts";
 import type { ShopMeta } from "./shops.ts";
 import type { Template } from "./templates.ts";
@@ -166,7 +166,7 @@ export function ordersDraftFromShop(id: string, accountId: string, templateId: s
   const menu = s.menu.map((i) => { const n = itemName(i, first); ids[`i:${n.toLowerCase()}`] = i.id; return `${n}, ${i.priceInr}, ${i.dailyStock}`; }).join("\n");
   return {
     id, accountId, template: templateId, createdAt: now, shopId, editing: true, saved: true, form: { ...emptyShopForm(), name: s.name }, windowHours: "",
-    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: s.owner.whatsapp,
+    primaryLanguage: first, otherLanguages: s.languages.slice(1), ownerLanguage: s.owner.language, ownerNumber: ownerNumberDisplay(s.owner.whatsapp),
     ...approversDraftOf(s.approvers),
     whatsapp: whatsappDraftOf(meta, runtime),
     calendar: { id: "" }, gateway: { mode: meta.gateway?.mode ?? "live", keyId: meta.gateway?.keyId ?? "" }, payment: paymentFromSettings(s.payment), expectedBookings: "", done: Number.MAX_SAFE_INTEGER,
@@ -342,7 +342,7 @@ export function buildOrdersSettings(draft: Draft, example: Settings, saved?: unk
     advance: f.advanceMode === "none" ? { mode: "none", holdMinutes: n(f.holdMinutes) } : f.advanceMode === "full" ? { mode: "full", holdMinutes: n(f.holdMinutes) } : { mode: "part", percent: n(f.advancePercent), holdMinutes: n(f.holdMinutes) },
     cancellation: { windowHours: n(f.windowHours) }, refund: { limitInr: n(f.refund) },
     payment,
-    owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage, approveOverInr: n(f.approveOver) },
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage, approveOverInr: n(f.approveOver) },
     ...approversFromDraft(draft),
     ...plansBlock,
   };

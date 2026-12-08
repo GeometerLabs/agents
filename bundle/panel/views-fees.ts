@@ -13,6 +13,7 @@ import type { Raw } from "./html.ts";
 import { languageOptions } from "../../templates/commerce/bookings/demo/personalise.ts";
 import type { Ctx, TemplateActivity, TemplateMessages, TemplateSummary } from "./views.ts";
 import { formatRupees } from "./cost.ts";
+import { ownerNumberDisplay } from "./setup.ts";
 import type { Draft } from "./setup.ts";
 import { classesWords } from "./words-classes.ts";
 import { creditWords } from "./words-credit.ts";
@@ -108,7 +109,7 @@ export function summaryFees(c: Ctx, s: Settings): TemplateSummary {
     // a credit book: its one line (how many people at setup, what they owed); the owner's later entries are the shop's record, not settings
     lines: s.creditBook ? [creditWords(c.w).summary(s.creditBook.people.length, formatInr(s.creditBook.people.reduce((n, p) => n + p.amountInr, 0)))] : s.batches.map((b) => `${batchName(b, language)} · ${formatInr(b.monthlyFeeInr)} · ${w.studentsIn(s.students.filter((x) => x.batchId === b.id).length)}`),
     languages: s.languages.map((l) => languageOptions().find((o) => o.code === l)?.label.split(" · ")[0] ?? l).join(", "),
-    owner: s.owner.whatsapp,
+    owner: ownerNumberDisplay(s.owner.whatsapp),
   };
 }
 

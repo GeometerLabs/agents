@@ -24,6 +24,14 @@ import type { CharacterDraft } from "./character.ts";
 import { applyDiscountBoxes, discountBlock, discountDraftOf, newDiscountDraft, withDiscounts } from "./discounts.ts";
 import type { DiscountDraft } from "./discounts.ts";
 import { validateUpiId } from "./upi-validate.ts";
+import { NO_NUMBER } from "../../templates/commerce/listings/src/settings.ts";
+
+/** Sentinel stored in `owner.whatsapp` for Web+UPI-only shops where the owner gave no WhatsApp number (never dialled; passes E.164-shaped settings checks across TS and Go). */
+export const NO_OWNER_NUMBER = NO_NUMBER;
+export const hasOwnerNumber = (whatsapp: string | undefined): boolean => Boolean(whatsapp && whatsapp !== NO_OWNER_NUMBER);
+export const ownerNumberDisplay = (whatsapp: string | undefined): string => (hasOwnerNumber(whatsapp) ? whatsapp! : "");
+export const draftHasWhatsApp = (d: Pick<Draft, "whatsapp">): boolean => !d.whatsapp.none && (d.whatsapp.numberId !== "" || d.whatsapp.businessNumber !== "");
+export const ownerWhatsappForSettings = (d: Pick<Draft, "ownerNumber" | "whatsapp">): string => (d.ownerNumber !== "" ? d.ownerNumber : d.whatsapp.none ? NO_OWNER_NUMBER : "");
 
 export type Body = Record<string, string | undefined>;
 
@@ -139,7 +147,7 @@ export function draftFromShop(id: string, accountId: string, templateId: string,
   const form = formFromSettings(settings);
   return {
     id, accountId, template: templateId, createdAt: now, shopId, editing: true, saved: true, form, windowHours: String(settings.cancellation.windowHours),
-    primaryLanguage: settings.languages[0], otherLanguages: settings.languages.slice(1), ownerLanguage: settings.owner.language, ownerNumber: settings.owner.whatsapp,
+    primaryLanguage: settings.languages[0], otherLanguages: settings.languages.slice(1), ownerLanguage: settings.owner.language, ownerNumber: ownerNumberDisplay(settings.owner.whatsapp),
     ...approversDraftOf(settings.approvers),
     whatsapp: whatsappDraftOf(meta, runtime),
     calendar: { id: String(runtime?.services?.calendar?.calendarId ?? ""), use: calendarModule(settings) }, gateway: { mode: meta.gateway?.mode ?? "live", keyId: meta.gateway?.keyId ?? "" },
@@ -261,14 +269,16 @@ export function applyLanguages(draft: Draft, body: Body, w: Words): StepResult {
   if (!known(primary)) problems.push(s.noLanguage);
   const others = LANGUAGES.filter((l) => body[`lang_${l}`] === "on" && l !== primary);
   const ownerLanguage = known(text(body.ownerLanguage, 4)) ? text(body.ownerLanguage, 4) : primary;
-  const phone = normalizePhone(text(body.ownerNumber, 30));
-  // a listings-only shop may have no number for its owner (they sign in with the Operator's one-use code): empty is allowed, and a number that is typed must still be a number
-  const noNumberOk = draft.template === "listings" && text(body.ownerNumber, 30) === "";
-  if (!phone && !noNumberOk) problems.push(s.ownerNumberBad);
-  if (phone && draft.whatsapp.businessNumber && digitsOf(phone) === digitsOf(draft.whatsapp.businessNumber)) problems.push(s.sameNumber);
+  const rawOwner = text(body.ownerNumber, 30);
+  const phone = normalizePhone(rawOwner);
+  // Web+UPI-only shops (and listings-only shops) may leave the owner's WhatsApp number blank: the owner signs in with a passkey on their phone.
+  // Require a valid number when WhatsApp is already configured on this shop, or whenever any value is typed.
+  const noNumberOk = rawOwner === "" && !draftHasWhatsApp(draft);
+  if ((!phone || phone === NO_OWNER_NUMBER) && !noNumberOk) problems.push(s.ownerNumberBad);
+  if (phone && phone !== NO_OWNER_NUMBER && draft.whatsapp.businessNumber && digitsOf(phone) === digitsOf(draft.whatsapp.businessNumber)) problems.push(s.sameNumber);
   if (known(primary)) { draft.primaryLanguage = primary; draft.otherLanguages = others; }
   draft.ownerLanguage = known(ownerLanguage) ? ownerLanguage : draft.primaryLanguage;
-  draft.ownerNumber = phone ?? text(body.ownerNumber, 30);
+  draft.ownerNumber = rawOwner === "" ? "" : (phone ?? rawOwner);
   // B37: other people who approve refunds, each from their own phone, and the amount above which two of them must. Both optional.
   const approvers: { whatsapp: string; language: string }[] = [];
   const taken = new Set([phone, draft.whatsapp.businessNumber].filter((n): n is string => !!n).map(digitsOf));
@@ -332,6 +342,7 @@ export function applyAccounts(draft: Draft, body: Body, template: Template, meta
   // Item 11h (decision 45): "start without WhatsApp": nothing about WhatsApp is asked; customers book and pay on the page, and the owner signs in with a passkey
   if (template.accounts.includes("whatsapp") && body.waNone === "1") draft.whatsapp = { businessNumber: "", numberId: "", none: true };
   else if (template.accounts.includes("whatsapp")) {
+    if (draft.ownerNumber === "") problems.push(s.ownerNumberBad);
     const business = normalizePhone(text(body.waNumber, 30));
     if (!business) problems.push(s.businessNumberBad);
     else if (draft.ownerNumber && digitsOf(business) === digitsOf(draft.ownerNumber)) problems.push(s.sameNumber);
@@ -443,7 +454,7 @@ export function buildSettings(draft: Draft, example: Settings, saved?: unknown):
     calendar: { module: draft.calendar?.use === "google" ? "google" : "own" }, // B72
     payment: paymentBlock(draft),
     languages,
-    owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage },
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage },
     ...approversFromDraft(draft),
     cancellation: { windowHours: WHOLE.test(draft.windowHours) ? Number(draft.windowHours) : s.cancellation.windowHours, refundLimitInr: Math.max(base.cancellation.refundLimitInr, deposit) },
   };

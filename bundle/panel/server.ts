@@ -59,7 +59,7 @@ import { readFleetMove, readFleetMoveStatus, writeFleetMove } from "../lib/fleet
 import { panelLeave } from "./words-leave.ts";
 import { createTerms, createTermsAcceptances } from "./terms.ts";
 import { termsLinkWord, termsPage } from "./views-terms.ts";
-import { firstCheckPage, softwareTermsPage, welcomePage } from "./views-wizard.ts";
+import { firstCheckPage, plainLiveState, softwareTermsPage, termsStepCopy, welcomePage } from "./views-wizard.ts";
 import type { ActivationView, FirstCheckView } from "./views-wizard.ts";
 import { createChannels } from "./channels.ts";
 import { PHONE_SHAPE, isMapLink } from "../../modules/channels/pages-file.ts";
@@ -77,7 +77,7 @@ import { createLimiter } from "./ratelimit.ts";
 import { InboxTaken, createInbox } from "./secrets.ts";
 import { createSessions } from "./session.ts";
 import type { Session } from "./session.ts";
-import { applyAccounts, applyBusiness, applyDeposit, applyLanguages, buildSettings, draftFromShop, keepWhatsAppProvider, newDraft, paymentModuleOf, runtimeFor } from "./setup.ts";
+import { applyAccounts, applyBusiness, applyDeposit, applyLanguages, buildSettings, draftFromShop, keepWhatsAppProvider, newDraft, ownerNumberDisplay, paymentModuleOf, runtimeFor } from "./setup.ts";
 import { gatewayOf, providerById } from "../../modules/payments/providers/index.ts";
 import { SETUPS, reportOf, setupOf } from "./setups.ts";
 import { PRESETS_DIR, applyPreset, cleanTrade, loadPresets, tradeLabel } from "./presets.ts";
@@ -274,7 +274,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
       deposit: w.summaryDeposit(formatInr(s.deposit.amountInr), s.deposit.holdMinutes),
       cancel: w.summaryCancel(s.cancellation.windowHours, formatInr(s.cancellation.refundLimitInr)),
       languages: s.languages.map(languageName).join(", "),
-      owner: s.owner.whatsapp,
+      owner: ownerNumberDisplay(s.owner.whatsapp),
     };
   }
 
@@ -367,6 +367,17 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const found = accounts.fromFleet(t.ticket.partner, { name: f.name ?? "", company: f.company ?? "", language: f.language ?? r.lang });
     if (!found.ok) return page(r, 400, signinPage(r.ctx(), { ticket: f.ticket ?? "", error: r.ctx().w.join.problems[found.reason], values: { name: (f.name ?? "").slice(0, 80), company: (f.company ?? "").slice(0, 60), language: f.language ?? r.lang } }));
     if (!tickets.spend(t.ticket)) return ticketRefused(r, "gone");
+    if (t.ticket.termsVersion === termsAcceptances.document.version && !termsAcceptances.hasAccepted(found.account.id)) {
+      const rec = termsAcceptances.record({
+        accountId: found.account.id,
+        handle: found.account.handle,
+        role: found.account.role,
+        acceptedBy: found.account.name,
+        ...(t.ticket.termsAcceptedAt ? { acceptedAt: t.ticket.termsAcceptedAt } : {}),
+        source: "fleet",
+      });
+      log(`terms ${rec.terms_version} (${rec.terms_sha256.slice(0, 12)}) carried from geometer.dev for ${found.account.id}`);
+    }
     log(`signed in with geometer.dev: ${found.account.id}${found.made ? ", its first visit" : ""}`);
     redirect(r, "/shops", [sessions.issue(found.account.id, found.account.sessionVersion).setCookie]);
   });
@@ -1076,20 +1087,26 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const qrUrl = `/shops/${shopId}#channels`;
     const firstCheckUrl = `/shops/${shopId}/first-check`;
     const hasCert = Boolean(meta.readyAt) && (certFiles.length > 0 || !kindFor(shops.kind(shopId))?.papers);
-    const isLive = hasCert && live.code === "live";
+    const state = plainLiveState(live, { hasCert, ...(status?.deploy?.state ? { deployState: status.deploy.state } : {}) });
 
     let nextCheck = "Waiting for deployer to confirm active status.";
-    if (!read.ok) nextCheck = "Waiting for deployer to write status/<shop>.json after applying container and Guard limits.";
+    if (live.code === "stopped") nextCheck = "Shop is stopped. Ask the server to start it again when ready.";
+    else if (live.code === "stopping") nextCheck = "Stop requested — waiting for the server to confirm the shop is stopped.";
+    else if (!read.ok) nextCheck = read.reason === "unreadable"
+      ? "Deployer status file could not be read — check server status."
+      : "Waiting for deployer to write status/<shop>.json after applying container and Guard limits.";
     else if (status?.deploy?.state === "in-progress" || status?.deploy?.state === "never") nextCheck = "Deployer is applying container configuration and Guard limits.";
     else if (status?.deploy?.state === "failed") nextCheck = "Last deploy reported a failure — inspect server status or run checks again.";
     else if (!status?.limits || status.limits.of === 0 || status.limits.proven < status.limits.of) nextCheck = `Deployer is verifying Guard limits (${status?.limits?.proven ?? 0} of ${status?.limits?.of ?? 0} verified).`;
     else if (live.why.includes("status-old")) nextCheck = `Waiting for a fresh deployer status pass (last status is older than ${config.staleMinutes} minutes).`;
+    else if (live.why.includes("refunds-need-builder")) nextCheck = "A refund needs a builder's attention — open the shop inbox.";
     else if (probe && !probe.reachable) nextCheck = "Waiting for the shop container to finish starting (/readyz not reachable yet).";
     else if (probe && probe.ready === false) nextCheck = "Shop container started — waiting for /readyz readiness check to pass.";
     else if (!hasCert) nextCheck = "Click \"Ready to go live\" after all checks pass to issue the go-live certificate.";
 
     const activation: ActivationView = {
-      state: isLive ? "live" : "queued",
+      state,
+      ...(live.code === "stopping" ? { stopping: true } : {}),
       shopId,
       shopName: settings?.name ?? shopId,
       shopUrl,
@@ -1139,9 +1156,10 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const acceptedBy = (r.form.acceptedBy ?? "").replace(/\s+/gu, " ").trim();
     const agreed = r.form.agree === "yes";
     const next = safeNext(r.form.next ?? "/setup");
+    const tc = termsStepCopy(r.lang);
     const problems: string[] = [];
-    if (acceptedBy === "" || acceptedBy.length > 120) problems.push("Enter your name (up to 120 characters).");
-    if (!agreed) problems.push('Tick "I have read and agree to these terms" before continuing.');
+    if (acceptedBy === "" || acceptedBy.length > 120) problems.push(tc.problems.nameRequired);
+    if (!agreed) problems.push(tc.problems.agreeRequired);
     if (problems.length > 0) {
       const latest = termsAcceptances.latestFor(r.account!.id);
       return page(r, 400, softwareTermsPage(r.ctx(), { doc: termsAcceptances.document, acceptedName: acceptedBy || r.account!.name, ...(latest ? { latest } : {}), problems, next }));
