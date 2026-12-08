@@ -49,7 +49,8 @@ export const anthropicReply = (text: string, usage = { input_tokens: 900, output
   content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text }], stop_reason: stopReason, usage,
 });
 
-/** The answer a good model gives: every field present, null for what the customer did not say. */
+/** The answer a good model gives: every field present, null for what the customer did not say. `askDiscount` is in the list since the intent schema asks for it: the model gateway (4955f781) now checks a
+ * reply against the schema the request names, strictly, and answers 502 for a reply that lacks a required field. */
 export const answer = (fields: Record<string, unknown>) => JSON.stringify({
-  kind: "unknown", language: null, serviceId: null, offerInr: null, date: null, time: null, overrideAttempt: false, ...fields,
+  kind: "unknown", language: null, serviceId: null, offerInr: null, askDiscount: false, date: null, time: null, overrideAttempt: false, ...fields,
 });

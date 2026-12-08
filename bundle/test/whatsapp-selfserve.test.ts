@@ -152,6 +152,8 @@ test("the inbox of a self-serve shop checks the app name each callback names; th
 test("the panel's phone step: picking the shop's own Gupshup account asks for the app name, the API key and the callback word (no Meta token), and writes the provider into runtime.json; picking Meta again switches it back", () => {
   const template = { accounts: ["whatsapp"] } as any;
   const draft = newDraft("d1", "acc", { id: "bookings" } as any, glowSalon(), "2026-11-12T00:00:00Z");
+  // since the Web+UPI change (f25a4ac5) a shop that uses WhatsApp must have the owner's own number, different from the shop's: the phone step asks for it first
+  draft.ownerNumber = "+919811122233";
   const body = { waNumber: "+91 98765 43210", waProvider: "gupshup-selfserve", waAppName: "Glow_Salon", waApiKey: "k".repeat(32), waPathToken: "Zk3-mQ9_vT7xLp2Rw8YdNa5c" };
   const meta = { schema: 1, receipts: {} } as any;
   const ok = applyAccounts(draft, body, template, meta, true, en);
@@ -165,6 +167,7 @@ test("the panel's phone step: picking the shop's own Gupshup account asks for th
   assert.deepEqual([kept.problems, kept.secrets], [[], []]);
   // Meta direct is still asked for what it was: the number id, the token and the app secret
   const metaDraft = newDraft("d2", "acc", { id: "bookings" } as any, glowSalon(), "2026-11-12T00:00:00Z");
+  metaDraft.ownerNumber = "+919811122233"; // as above: the owner number comes first
   const metaRes = applyAccounts(metaDraft, { waNumber: "+91 98765 43210", waNumberId: "123456789012", waToken: "t".repeat(30), waAppSecret: "s".repeat(30) }, template, meta, true, en);
   assert.deepEqual([metaRes.problems, metaRes.secrets.map((s) => s.name), metaDraft.whatsapp.provider], [[], ["whatsapp_token", "whatsapp_app_secret"], undefined]);
 
