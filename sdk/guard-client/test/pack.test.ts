@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractTgz, parseTarBuffer } from "../scripts/tgz.ts";
 import { verifyPack } from "../scripts/verify-pack.ts";
 
 const PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,7 +64,7 @@ test("unpacked tarball imports directly from node_modules/@geometer/guard-client
     const consumerDir = join(work, "app");
     const pkgInstallDir = join(consumerDir, "node_modules", "@geometer", "guard-client");
     mkdirSync(pkgInstallDir, { recursive: true });
-    execFileSync("tar", ["-xzf", res.tarballPath, "--strip-components=1", "-C", pkgInstallDir]);
+    extractTgz(res.tarballPath, pkgInstallDir, { stripComponents: 1 });
 
     // Verify zero .ts runtime files in installed dist/
     const distDts = readFileSync(join(pkgInstallDir, "dist", "index.d.ts"), "utf8");
@@ -98,4 +99,43 @@ test("unpacked tarball imports directly from node_modules/@geometer/guard-client
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+function makeSyntheticTarEntry(name: string, content = "ok", typeFlag = "0"): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, Math.min(name.length, 100), "utf8");
+  const data = Buffer.from(content, "utf8");
+  const sizeOctal = `${data.length.toString(8).padStart(11, "0")}\0`;
+  header.write(sizeOctal, 124, 12, "ascii");
+  header.write(typeFlag, 156, 1, "ascii");
+  header.write("ustar\0", 257, 6, "ascii");
+  const pad = (512 - (data.length % 512)) % 512;
+  return Buffer.concat([header, data, Buffer.alloc(pad), Buffer.alloc(1024)]);
+}
+
+test("tarball extraction is pure Node.js (Windows-safe, zero external tar binary) and blocks path traversal", () => {
+  const packTestSrc = readFileSync(join(PKG_DIR, "test", "pack.test.ts"), "utf8");
+  const verifyPackSrc = readFileSync(join(PKG_DIR, "scripts", "verify-pack.ts"), "utf8");
+  assert.equal(/execFileSync\(\s*["']tar["']/.test(packTestSrc), false, "pack.test.ts must not invoke external tar binary");
+  assert.equal(/execFileSync\(\s*["']tar["']/.test(verifyPackSrc), false, "verify-pack.ts must not invoke external tar binary");
+
+  // Path-traversal, absolute path, Windows backslash, drive letter, and symlink attacks must all be rejected
+  for (const unsafePath of [
+    "../escape.js",
+    "package/../../evil.js",
+    "/etc/passwd",
+    "C:/Windows/evil.js",
+    "package\\nested\\evil.js",
+  ]) {
+    assert.throws(
+      () => parseTarBuffer(makeSyntheticTarEntry(unsafePath)),
+      /path traversal|absolute path|backslash|Windows drive/u,
+      `unsafe tar entry "${unsafePath}" must be rejected`,
+    );
+  }
+  assert.throws(
+    () => parseTarBuffer(makeSyntheticTarEntry("package/link", "", "2")),
+    /unsafe link/u,
+    "symlink entries in tarballs must be rejected",
+  );
 });

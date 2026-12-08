@@ -42,8 +42,9 @@
   },
   "scripts": {
     "build": "node scripts/build.ts",
+    "check:dist": "node scripts/check-dist.ts",
     "prepack": "npm run build",
-    "test": "node --test test/",
+    "test": "node --test --test-concurrency=1 test/",
     "pack": "node scripts/verify-pack.ts",
     "pack:dry-run": "npm pack --dry-run"
   },

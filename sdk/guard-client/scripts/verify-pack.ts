@@ -15,6 +15,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { extractTgz, listTgzEntries } from "./tgz.ts";
+
+const NPM_BIN = process.platform === "win32" ? "npm.cmd" : "npm";
 
 const PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXPECTED_FILES = [
@@ -62,9 +65,10 @@ export async function verifyPack(options: { outDir?: string; log?: (line: string
 
     const cacheDir = join(work, "npm-cache");
     mkdirSync(cacheDir, { recursive: true });
-    const out = execFileSync("npm", ["pack", "--silent", "--pack-destination", packDir, "--json"], {
+    const out = execFileSync(NPM_BIN, ["pack", "--silent", "--pack-destination", packDir, "--json"], {
       cwd: PKG_DIR,
       encoding: "utf8",
+      shell: process.platform === "win32",
       env: { ...process.env, npm_config_cache: cacheDir, npm_config_logs_dir: join(work, "npm-logs") },
     });
     const parsed = JSON.parse(out) as [{ filename: string; size: number; files: { path: string }[] }];
@@ -77,12 +81,7 @@ export async function verifyPack(options: { outDir?: string; log?: (line: string
       throw new Error(`Expected packed tarball at ${tgzPath}`);
     }
 
-    const tarList = execFileSync("tar", ["-tzf", tgzPath], { encoding: "utf8" })
-      .trim()
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .sort();
+    const tarList = listTgzEntries(tgzPath);
 
     // Ensure zero .ts runtime entrypoints remain anywhere in the tarball (only .d.ts type declarations allowed)
     const runtimeTsFiles = tarList.filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts"));
@@ -102,8 +101,8 @@ export async function verifyPack(options: { outDir?: string; log?: (line: string
       throw new Error(`Packed tarball file list mismatch.\nExpected: ${JSON.stringify(EXPECTED_FILES)}\nActual:   ${JSON.stringify(tarList)}`);
     }
 
-    // Unpack directly into <consumerDir>/node_modules/@geometer/guard-client/
-    execFileSync("tar", ["-xzf", tgzPath, "--strip-components=1", "-C", installedDir]);
+    // Unpack directly into <consumerDir>/node_modules/@geometer/guard-client/ (pure-JS ustar reader, safe on Windows)
+    extractTgz(tgzPath, installedDir, { stripComponents: 1 });
 
     const packedPkg = JSON.parse(readFileSync(join(installedDir, "package.json"), "utf8")) as Record<string, any>;
     if (packedPkg.license !== "Apache-2.0") {
