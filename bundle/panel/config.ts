@@ -50,6 +50,8 @@ export interface PanelConfig {
    * 0: never sleeps. Never shorter than the sign-in limiter's window (15 minutes), whatever is set: a restart forgets the failed sign-ins it counts.
    */
   idleMinutes?: number;
+  /** Override software/product terms version & text (used by tests to verify re-acceptance when terms_sha256 changes). */
+  termsOverride?: { version: string; text: string };
   now?: () => number;
 }
 

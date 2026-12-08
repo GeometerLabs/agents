@@ -109,7 +109,7 @@ const day = (iso: string) => iso.slice(0, 10);
 /** The shop page's block, for a shop whose template has a page (Bookings, and item 11h's Orders and Fees) and a panel that knows the server's public address. */
 export function channelsBlock(c: Ctx, id: string, v: ChannelsView, kind: "bookings" | "orders" | "fees" = "bookings"): Raw {
   const w = kind === "bookings" ? WORDS[c.lang] : { ...WORDS[c.lang], ...KIND_WORDS[c.lang][kind] };
-  return html`<h2>${w.heading}</h2>
+  return html`<h2 id="channels">${w.heading}</h2>
 <ul class="plain">
   <li class="info"><span class="mark">·</span><span><b>${w.page}</b><br><a href="${v.bookingUrl}">${v.bookingUrl}</a><br><small class="note">${w.pageNote}</small></span></li>
 </ul>

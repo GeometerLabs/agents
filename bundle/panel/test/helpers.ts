@@ -47,8 +47,8 @@ export interface Boot {
   logs: string[];
   browser(): Browser;
   invite(role: Role): string;
-  /** Make an account through a real invitation and return a signed-in browser. */
-  account(handle: string, role: Role, language?: string): Promise<Browser>;
+  /** Make an account through a real invitation and return a signed-in browser. Accepts terms unless `o.skipTerms` is true. */
+  account(handle: string, role: Role, language?: string, o?: { skipTerms?: boolean }): Promise<Browser>;
   addShop(id: string, o?: { ownerId?: string; ownerName?: string; ownerRole?: "builder" | "partner"; name?: string }): void;
   status(shop: string, status: unknown): void;
   /** B69: the shop's fingerprint key, as secrets/panel/person-keys/<shop> holds it. Made on first use. */
@@ -88,7 +88,7 @@ export async function boot(change: Partial<PanelConfig> = {}, o: { standins?: bo
     panel, config, dir, logs, standins,
     browser: () => new Browser(panel.url),
     invite(role) { return makeInviteLink({ ...config, port: panel.port }, role, "test"); },
-    async account(handle, role, language = "en") {
+    async account(handle, role, language = "en", o = {}) {
       const b = new Browser(panel.url);
       const link = boot.invite(role);
       const path = new URL(link).pathname;
@@ -96,6 +96,10 @@ export async function boot(change: Partial<PanelConfig> = {}, o: { standins?: bo
       const token = tokenOf(page.text);
       const done = await b.req("POST", "/join", { _csrf: token, token: path.slice("/join/".length), name: handle.toUpperCase(), handle, passphrase: PASS, language });
       if (done.status !== 303) throw new Error(`could not make ${handle}: ${done.status} ${done.text.slice(0, 200)}`);
+      if (!o.skipTerms) {
+        const accept = await b.post("/terms/accept", { acceptedBy: handle.toUpperCase(), agree: "yes", next: "/setup" }, "/terms");
+        if (accept.status !== 303) throw new Error(`could not accept terms for ${handle}: ${accept.status} ${accept.text.slice(0, 200)}`);
+      }
       return b;
     },
     addShop(id, s = {}) {

@@ -10,6 +10,7 @@ import { setupOf } from "./setups.ts";
 import type { Template } from "./templates.ts";
 import { csrf, layout } from "./views.ts";
 import type { Ctx } from "./views.ts";
+import { wizardBar } from "./views-wizard.ts";
 import { presetWords } from "./words-presets.ts";
 
 const languageOf = (c: Ctx): Language => (c.lang in { en: 1, hi: 1, ml: 1, kn: 1 } ? (c.lang as Language) : "en");
@@ -19,7 +20,7 @@ export function setupStartPage(c: Ctx, presets: readonly Preset[]): string {
   const w = c.w.setup;
   const pw = presetWords(c.w);
   const language = languageOf(c);
-  return layout(c, w.title, html`<h1>${w.title}</h1>
+  return layout(c, w.title, html`${wizardBar(3)}<h1>${w.title}</h1>
 <p class="big">${pw.question}</p>
 <div class="cards">${presets.map((p) => html`<form method="post" action="/setup">${csrf(c)}<input type="hidden" name="preset" value="${p.id}">
   <button class="btn primary wide" type="submit">${p.names[language]}</button></form>`)}
@@ -34,7 +35,7 @@ export function setupOtherPage(c: Ctx, templates: readonly Template[], v: { trad
   const w = c.w.setup;
   const pw = presetWords(c.w);
   const errors: Raw = v.problems.length === 0 ? html`` : html`<div class="errors" role="alert"><b>${w.problemsTitle}</b><ul>${v.problems.map((p) => html`<li>${p}</li>`)}</ul></div>`;
-  return layout(c, w.title, html`<h1>${w.title}</h1>
+  return layout(c, w.title, html`${wizardBar(3)}<h1>${w.title}</h1>
 ${errors}
 <form method="post" action="/setup">${csrf(c)}<button type="submit" name="template" value="" hidden></button>
   <label class="field"><span>${pw.typedLabel}</span><input name="trade" value="${v.trade}" maxlength="${MAX_TRADE}" autocomplete="off"><p class="help">${pw.typedHelp}</p></label>

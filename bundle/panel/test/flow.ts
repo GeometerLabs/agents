@@ -27,6 +27,11 @@ export async function setUp(b: Boot, who: Browser, given: Record<string, string>
   const replies: string[] = [];
   // the four steps a test names, then the Character step (item 11i) unless the test names it too
   const steps = given.length === 4 ? [...given, CHARACTER5] : given;
+  const probe = await who.get("/setup");
+  if (probe.status === 303 && probe.location?.startsWith("/setup/welcome")) {
+    const accept = await who.post("/terms/accept", { acceptedBy: "Test Operator", agree: "yes", next: "/setup" }, "/terms");
+    assert.equal(accept.status, 303, "terms acceptance before setup");
+  }
   const start = await who.post("/setup", startWith, "/setup");
   const draft = start.location!.split("/")[2];
   for (const [i, form] of steps.entries()) {

@@ -124,3 +124,18 @@ ul.moods img { width: 100%; max-width: 96px; height: auto; border-radius: 12px; 
 @keyframes ready-show{to{visibility:visible}}
 /* the owner's part of the recovery card is one boxed block, so it prints and cuts out as the card */
 .owner-card{border:2px solid #10231a;border-radius:12px;padding:12px 16px;margin:12px 0;break-inside:avoid}
+
+/* Classic 5-step onboarding wizard & scrollable terms box (zero JS, strict CSP). */
+.wizard-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0 14px; }
+.wizard-steps li { flex: 1 1 70px; text-align: center; padding: 6px 8px; border-radius: 8px; border: 1.5px solid var(--line); background: var(--card); color: var(--muted); font-size: 13px; font-weight: 600; }
+.wizard-steps li.done { background: var(--green-tint); border-color: var(--green); color: var(--green-dark); }
+.wizard-steps li.now { background: var(--green); border-color: var(--green-dark); color: #fff; font-weight: 700; }
+.terms-box { max-height: 360px; overflow-y: auto; border: 1.5px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 14px 16px; margin: 12px 0; font-size: 15px; line-height: 1.5; }
+.terms-box h2 { font-size: 18px; margin: 14px 0 6px; color: var(--green-dark); }
+.terms-box h2:first-child { margin-top: 0; }
+.terms-box h3 { font-size: 16px; margin: 12px 0 4px; color: var(--ink); }
+.terms-box ul { padding-left: 20px; margin: 6px 0; }
+.terms-box hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.activation-banner { border-width: 2px; padding: 14px 16px; }
+.activation-banner.live { background: var(--green-tint); border-color: var(--green); }
+.activation-banner.queued { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber-ink); }

@@ -44,6 +44,8 @@ import { channelsBlock } from "./views-channels.ts";
 import { pagesBlock } from "./views-pages.ts";
 import { waChecksLine, waTemplatesBlock, waWords } from "./wa-templates.ts";
 import type { WaView } from "./wa-templates.ts";
+import { activationBanner, wizardBar } from "./views-wizard.ts";
+import type { ActivationView } from "./views-wizard.ts";
 
 const css = readFileSync(new URL("../../templates/commerce/bookings/demo/page.css", import.meta.url), "utf8") + readFileSync(new URL("./panel.css", import.meta.url), "utf8");
 
@@ -71,7 +73,7 @@ const PAPERS_LINK: Record<Language, string> = { en: "Statements, case records an
 const roleWord = (c: Ctx, role: "builder" | "partner") => c.w.roles[role];
 
 // The one page shell (head, nav, language switch, footer) every other page goes through, so the style, the escaping and the "no JavaScript needed" rule live in one place. `nav: false` is for signed-out pages.
-export function layout(c: Ctx, title: string, body: Raw, options: { nav?: boolean } = {}): string {
+export function layout(c: Ctx, title: string, body: Raw, options: { nav?: boolean; refreshSeconds?: number } = {}): string {
   const showNav = options.nav !== false && c.who;
   return html`<!doctype html>
 <html lang="${c.lang}">
@@ -80,6 +82,7 @@ export function layout(c: Ctx, title: string, body: Raw, options: { nav?: boolea
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f6b45">
 <meta name="robots" content="noindex">
+${options.refreshSeconds ? html`<meta http-equiv="refresh" content="${options.refreshSeconds}">` : ""}
 <title>${title} · ${c.w.appName}</title>
 <style nonce="${c.nonce}">${raw(css)}</style>
 </head>
@@ -572,7 +575,7 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
   // a shop that started from a trade (presets.ts): its first form is full of example prices, and says so
   const prefilled = step === "business" && d.trade?.preset && !d.editing ? html`<p class="note">${presetWords(c.w).prefillNote}</p>` : "";
   const importNotice = step === "business" && d.quickImportNotice ? html`<div class="notice" role="status"><p><b>Quick Import prefilled ${d.quickImportNotice.imported} row(s) for review.</b> Nothing is saved until you click Next and Save.</p>${d.quickImportNotice.warnings.length > 0 ? html`<ul>${d.quickImportNotice.warnings.map((x) => html`<li>${x}</li>`)}</ul>` : ""}${d.quickImportNotice.skipped.length > 0 ? html`<p class="note">Skipped ${d.quickImportNotice.skipped.length} line(s): ${d.quickImportNotice.skipped.slice(0, 5).map((x) => `line ${x.line} (${x.reason})`).join("; ")}</p>` : ""}</div>` : "";
-  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${importNotice}${prefilled}`;
+  const head = html`${wizardBar(step === "accounts" ? 4 : 3)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${importNotice}${prefilled}`;
   const back = v.now > 0 ? html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a> ` : "";
   const next = html`<button class="btn primary" type="submit">${c.w.common.next}</button>`;
   const shared = { csrf: csrf(c), text };
@@ -703,6 +706,8 @@ export interface ChecksView {
   own?: { lines: string[]; messages: TemplateMessages };
   certificate: string | undefined;
   shopId: string | undefined;
+  /** Explicit live activation status shown after pressing "Ready to go live". */
+  activation?: ActivationView;
 }
 
 const mark = (state: "ok" | "bad" | "wait") => (state === "ok" ? "✓" : state === "bad" ? "!" : "…");
@@ -740,7 +745,7 @@ export function setupChecksPage(c: Ctx, v: ChecksView): string {
   const k = w.checks;
   const d = v.draft;
   const upiWarn = d.upiWarnings && d.upiWarnings.length > 0 ? html`<div class="notice warn" role="status"><p><b>Check the UPI ID before saving:</b></p><ul>${d.upiWarnings.map((x) => html`<li>${x}</li>`)}</ul></div>` : "";
-  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${upiWarn}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
+  const head = html`${wizardBar(5)}<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${upiWarn}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
   const hand = v.checks?.hand;
   const back = html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a>`;
   // a listings-only shop has no hand check, no connections and no go-live paper: its last step says what it is, saves it, and points the Operator at the owner's first sign-in
@@ -761,8 +766,10 @@ export function setupChecksPage(c: Ctx, v: ChecksView): string {
     // 25 Nov 2026: the WhatsApp templates warn here and never hold "Ready to go live" back (wa-templates.ts)
     ...((l) => (l ? [row(l.state, html`${l.text}`)] : []))(v.waTemplates ? waChecksLine(c.lang, v.waTemplates) : undefined),
   ];
+  const refreshOpt = v.ready && v.activation?.state === "queued" ? { refreshSeconds: 15 } : {};
   return layout(c, w.steps.checks, html`${head}
 <div class="notice" role="status">${k.saved}</div>
+${v.ready && v.activation ? activationBanner(c, v.activation) : ""}
 <ul class="checks">${rows}</ul>
 <p class="note">${k.readOnly}</p>
 <form method="post" action="/setup/${d.id}/check">${csrf(c)}<button class="btn primary" type="submit">${k.runButton}</button></form>
@@ -774,7 +781,7 @@ ${v.ready
     ? html`<div class="notice"><p class="big">${k.ready}</p><p class="note">${k.switchOn}</p>${v.certificate ? html`<a class="btn primary" href="${v.certificate}">${k.certificate}</a>` : ""}</div>`
     : v.unmet.length > 0 ? html`<p class="big">${k.notReady(v.unmet.length)}</p>` : html`<form method="post" action="/setup/${d.id}/ready">${csrf(c)}<button class="btn primary wide" type="submit">${k.readyButton}</button></form>`}
 ${v.shopId ? html`<p><a href="/shops/${v.shopId}">${c.w.nav.shops}</a></p>` : ""}
-<p>${back}</p>`);
+<p>${back}</p>`, refreshOpt);
 }
 
 /** The limits to show on the checks page: Bookings' seven sentences, or a Fees or Orders shop's lines (the certificate's own words). */

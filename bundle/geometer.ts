@@ -111,7 +111,8 @@
 //                                sent and sends nothing. 4. Try one first: add --submit --only <name> --languages en, then --status. 5. Then --submit for all; a template already pending or
 //                                approved is skipped, so running it again is safe (Meta takes 100 an hour: run it again later for the rest). 6. --status lists each one's state, with the
 //                                provider's reason for a rejected one; approval takes up to a day. A rejected one is left alone and flagged. Not tried against the real services.
-//   connect <claude|cursor|vscode|print> [--shop S] [--name N] [--config F] [--dry-run]   write/merge least-privilege MCP config for Claude Desktop, Cursor, VS Code, or print JSON (with .bak backup, never exposing admin/provider secrets)
+//   connect <claude|cursor|vscode|print> --url https://<domain>/s/<shop>/mcp [--name N] [--config F] [--dry-run]
+//                                laptop/remote mode (zero --server needed): writes/merges least-privilege Streamable HTTP MCP config for Claude Desktop, Cursor, VS Code, or prints JSON (with .bak backup; refuses non-HTTPS remote URLs and secrets). On a server (--server or SSH without --allow-server-write), prints the exact laptop copy-paste command and JSON instead of editing the VPS's home directory.
 //   backup now | drill           the nightly snapshot and the weekly restore drill, once
 //
 // The deployer is the only process with the Docker socket. The panel never gets it.
@@ -211,7 +212,7 @@ export async function main(argv: string[], overrides: Partial<Context> = {}): Pr
       // home install / pack, init, connect
       languages: { type: "string" }, only: { type: "string" }, submit: { type: "boolean" }, status: { type: "boolean" },
       sha256: { type: "string" }, commit: { type: "string" }, demo: { type: "string" }, "pages-domain": { type: "string" }, "pages-extra": { type: "string" },
-      name: { type: "string" }, config: { type: "string" }, node: { type: "string" },
+      name: { type: "string" }, config: { type: "string" }, node: { type: "string" }, url: { type: "string" }, "allow-server-write": { type: "boolean" },
     },
   }) as { values: Record<string, string | boolean | undefined>; positionals: string[] };
   const str = (k: string) => (typeof values[k] === "string" ? values[k] as string : undefined);
@@ -236,21 +237,25 @@ export async function main(argv: string[], overrides: Partial<Context> = {}): Pr
 
     // packing a built Streetlist site happens on the owner's machine, with no server folder
     if (command === "home" && positionals[0] === "pack") return await homeCommand("", positionals[0], positionals.slice(1), { ...(str("out") ? { out: str("out")! } : {}), ...(str("sha256") ? { sha256: str("sha256")! } : {}), ...(str("commit") ? { commit: str("commit")! } : {}), ...(str("demo") ? { demo: str("demo")! } : {}) }, { log: (l) => console.log(l) });
-    const dir = serverDir({ server: str("server") });
     if (command === "connect") {
+      const explicitUrl = str("url");
+      const explicitServer = str("server") ?? process.env.GEOMETER_SERVER ?? (!explicitUrl && existsSync("geometer.json") ? "." : undefined);
       connectCommand({
         target: positionals[0],
         appDir: APP_DIR,
-        serverDir: dir,
+        ...(explicitServer ? { serverDir: resolve(explicitServer) } : {}),
+        ...(explicitUrl !== undefined ? { url: explicitUrl } : {}),
         ...(str("shop") ? { shop: str("shop")! } : {}),
         ...(str("name") ? { entryName: str("name")! } : {}),
         ...(str("config") ? { configPath: str("config")! } : {}),
         ...(str("node") ? { nodePath: str("node")! } : {}),
         dryRun: values["dry-run"] === true,
+        allowServerWrite: values["allow-server-write"] === true,
         log: overrides.log ?? ((l) => console.log(l)),
       });
       return 0;
     }
+    const dir = serverDir({ server: str("server") });
 
     if (command === "model-key") {
       const server = loadServer(dir);

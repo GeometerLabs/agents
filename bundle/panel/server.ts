@@ -57,8 +57,10 @@ import { createHandover } from "./handover.ts";
 import { createLeave } from "./leave.ts";
 import { readFleetMove, readFleetMoveStatus, writeFleetMove } from "../lib/fleet-move.ts";
 import { panelLeave } from "./words-leave.ts";
-import { createTerms } from "./terms.ts";
+import { createTerms, createTermsAcceptances } from "./terms.ts";
 import { termsLinkWord, termsPage } from "./views-terms.ts";
+import { firstCheckPage, softwareTermsPage, welcomePage } from "./views-wizard.ts";
+import type { ActivationView, FirstCheckView } from "./views-wizard.ts";
 import { createChannels } from "./channels.ts";
 import { PHONE_SHAPE, isMapLink } from "../../modules/channels/pages-file.ts";
 import { SLUG_SHAPE, WHATSAPP_NUMBER, endOwnerSessions, makeOwnerRecovery, makeOwnerSetup, ownerBaseOf, ownerGrantsSummary, readPageSettings, readPagesStatus, removeOwnerPasskeys, requestOwnerPasskeyRemoval, writePageSettings } from "../lib/pages.ts";
@@ -156,7 +158,7 @@ export type PanelHandler = ((req: IncomingMessage, res: ServerResponse) => Promi
 export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHandler {
   const log = deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const now = () => (config.now ?? Date.now)();
-  const { paths, store, secret } = openStores(config);
+  const { paths, vault, store, secret } = openStores(config);
   const prices = deps.prices ?? latestPriceList();
   const accounts = createAccounts(store, now);
   // the geometer.dev tickets already used (fleet-signin.ts); only hosted mode takes tickets at all
@@ -190,6 +192,14 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
   const presets = loadPresets(PRESETS_DIR, ["bookings", ...Object.keys(SETUPS)]);
   const offeredPresets = () => presets.filter((p) => templates().some((t) => t.id === p.template));
   const signingKey = config.signingKeyFile ? loadPrivateKey(config.signingKeyFile) : undefined;
+  const termsAcceptances = createTermsAcceptances({
+    dataDir: store.dir,
+    panelDir: paths.panel,
+    vault,
+    signingKey,
+    now,
+    ...(config.termsOverride ? { override: config.termsOverride } : {}),
+  });
   const staleMs = config.staleMinutes * 60_000;
   const canInvite = config.mode === "own";
   // the server's own settings (the panel's first run, plan item 14b): only a builder, only on their own server
@@ -1034,11 +1044,131 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     body(r.res, 200, PICTURE_TYPES[r.params[2] as PictureFormat], pic.bytes, { "cache-control": "private, max-age=86400", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", ...(download ? { "content-disposition": `attachment; filename="${ref.id}-whatsapp-photo.${r.params[2]}"` } : {}) });
   });
 
-  on("GET", /^\/setup$/u, "user", (r) => page(r, 200, setupStartPage(r.ctx(), offeredPresets())));
-  on("GET", /^\/setup\/other$/u, "user", (r) => page(r, 200, setupOtherPage(r.ctx(), offerable(), { trade: "", problems: [] })));
+  // Classic 5-step onboarding wizard (Steps 1-2: Welcome & Signed Terms) + live activation & First Real Test Check (Step 5).
+  // Terms acceptance is checked before creating or saving a shop, and whenever terms_sha256 changes; it NEVER blocks emergency stops, refunds, cancellations, or exports.
+  const needsTerms = (account: Account): boolean => !termsAcceptances.hasAccepted(account.id);
+
+  async function activationFor(shopId: string, refreshUrl: string): Promise<{ activation: ActivationView; firstCheck: FirstCheckView }> {
+    const settings = shops.settings(shopId);
+    const read = shops.status(shopId);
+    const status = read.ok ? read.status : undefined;
+    const { probe } = await shops.probeRuntime(shopId);
+    const live = liveOf(shopId, probe);
+    const meta = shops.meta(shopId);
+    const certFiles = goLive.documents(shopId, "go-live");
+    const htmlCert = certFiles.find((f) => f.endsWith(".html"));
+    const jsonCertRaw = goLive.docs.get(shopId, "go-live/go-live-certificate.json");
+    let certificateCode: string | undefined;
+    let certificateDigest: string | undefined;
+    let certificateSigned = false;
+    if (jsonCertRaw) {
+      try {
+        const parsed = JSON.parse(jsonCertRaw) as { code?: unknown; digest?: unknown; signature?: unknown };
+        if (typeof parsed.code === "string") certificateCode = parsed.code;
+        if (typeof parsed.digest === "string") certificateDigest = parsed.digest;
+        certificateSigned = Boolean(parsed.signature && typeof parsed.signature === "object");
+      } catch { /* unreadable cert envelope */ }
+    }
+    const storedChecks = goLive.stored(shopId);
+    const ch = channels.view(shopId);
+    const pagesSt = readPagesStatus(config.serverDir, shopId);
+    const shopUrl = pagesSt?.pageUrl ?? ch?.bookingUrl ?? (config.publicUrl ? `${config.publicUrl}/s/${shopId}/` : `/shops/${shopId}`);
+    const qrUrl = `/shops/${shopId}#channels`;
+    const firstCheckUrl = `/shops/${shopId}/first-check`;
+    const hasCert = Boolean(meta.readyAt) && (certFiles.length > 0 || !kindFor(shops.kind(shopId))?.papers);
+    const isLive = hasCert && live.code === "live";
+
+    let nextCheck = "Waiting for deployer to confirm active status.";
+    if (!read.ok) nextCheck = "Waiting for deployer to write status/<shop>.json after applying container and Guard limits.";
+    else if (status?.deploy?.state === "in-progress" || status?.deploy?.state === "never") nextCheck = "Deployer is applying container configuration and Guard limits.";
+    else if (status?.deploy?.state === "failed") nextCheck = "Last deploy reported a failure — inspect server status or run checks again.";
+    else if (!status?.limits || status.limits.of === 0 || status.limits.proven < status.limits.of) nextCheck = `Deployer is verifying Guard limits (${status?.limits?.proven ?? 0} of ${status?.limits?.of ?? 0} verified).`;
+    else if (live.why.includes("status-old")) nextCheck = `Waiting for a fresh deployer status pass (last status is older than ${config.staleMinutes} minutes).`;
+    else if (probe && !probe.reachable) nextCheck = "Waiting for the shop container to finish starting (/readyz not reachable yet).";
+    else if (probe && probe.ready === false) nextCheck = "Shop container started — waiting for /readyz readiness check to pass.";
+    else if (!hasCert) nextCheck = "Click \"Ready to go live\" after all checks pass to issue the go-live certificate.";
+
+    const activation: ActivationView = {
+      state: isLive ? "live" : "queued",
+      shopId,
+      shopName: settings?.name ?? shopId,
+      shopUrl,
+      qrUrl,
+      firstCheckUrl,
+      refreshUrl,
+      limitsProven: status?.limits?.proven ?? 0,
+      limitsTotal: status?.limits?.of ?? 0,
+      ...(storedChecks?.hand ? { handHeld: storedChecks.hand.held, handTotal: storedChecks.hand.total } : {}),
+      ...(htmlCert ? { certificateUrl: `/shops/${shopId}/docs/go-live/${htmlCert}` } : {}),
+      ...(certificateCode ? { certificateCode } : {}),
+      nextCheck,
+      ...(status?.updatedAt ? { checkedAt: status.updatedAt } : {}),
+    };
+    const runtimeStatus: FirstCheckView["runtimeStatus"] =
+      !probe ? "not-configured" : !probe.reachable ? "unreachable" : probe.ready === true ? "ready" : "not-ready";
+    const firstCheck: FirstCheckView = {
+      activation,
+      ...(ch?.qrSvg ? { qrSvg: ch.qrSvg } : {}),
+      runtimeStatus,
+      deployState: status?.deploy?.state ?? (read.ok ? "unknown" : "pending"),
+      ...(status?.deploy?.at ? { deployAt: status.deploy.at } : {}),
+      ...(certificateDigest ? { certificateDigest } : {}),
+      certificateSigned,
+    };
+    return { activation, firstCheck };
+  }
+
+  on("GET", /^\/setup\/welcome$/u, "user", (r) => {
+    const latest = termsAcceptances.latestFor(r.account!.id);
+    const termsUpdated = Boolean(latest && !termsAcceptances.hasAccepted(r.account!.id));
+    const next = safeNext(query(r).get("next") ?? "/setup");
+    page(r, 200, welcomePage(r.ctx(), { next, termsUpdated }));
+  });
+  on("GET", /^\/terms$/u, "user", (r) => {
+    const latest = termsAcceptances.latestFor(r.account!.id);
+    const updatedNotice = Boolean(latest && !termsAcceptances.hasAccepted(r.account!.id));
+    const next = safeNext(query(r).get("next") ?? "/setup");
+    page(r, 200, softwareTermsPage(r.ctx(), { doc: termsAcceptances.document, acceptedName: r.account!.name, ...(latest ? { latest } : {}), updatedNotice, next }));
+  });
+  on("GET", /^\/terms\/download$/u, "user", (r) => {
+    body(r.res, 200, "text/plain; charset=utf-8", termsAcceptances.downloadText(), {
+      "content-disposition": `attachment; filename="${termsAcceptances.document.filename}"`,
+    });
+  });
+  on("POST", /^\/terms\/accept$/u, "user", (r) => {
+    const acceptedBy = (r.form.acceptedBy ?? "").replace(/\s+/gu, " ").trim();
+    const agreed = r.form.agree === "yes";
+    const next = safeNext(r.form.next ?? "/setup");
+    const problems: string[] = [];
+    if (acceptedBy === "" || acceptedBy.length > 120) problems.push("Enter your name (up to 120 characters).");
+    if (!agreed) problems.push('Tick "I have read and agree to these terms" before continuing.');
+    if (problems.length > 0) {
+      const latest = termsAcceptances.latestFor(r.account!.id);
+      return page(r, 400, softwareTermsPage(r.ctx(), { doc: termsAcceptances.document, acceptedName: acceptedBy || r.account!.name, ...(latest ? { latest } : {}), problems, next }));
+    }
+    const rec = termsAcceptances.record({ accountId: r.account!.id, handle: r.account!.handle, role: r.account!.role, acceptedBy });
+    log(`terms ${rec.terms_version} (${rec.terms_sha256.slice(0, 12)}) accepted by ${r.account!.id}`);
+    redirect(r, next);
+  });
+  on("GET", /^\/shops\/([a-z0-9-]{1,40})\/first-check$/u, "user", async (r) => {
+    const ref = shops.find(r.account!, r.params[0]);
+    if (!ref) return notFound(r);
+    const { firstCheck } = await activationFor(ref.id, `/shops/${ref.id}/first-check`);
+    page(r, 200, firstCheckPage(r.ctx(), firstCheck));
+  });
+
+  on("GET", /^\/setup$/u, "user", (r) => {
+    if (needsTerms(r.account!)) return redirect(r, "/setup/welcome");
+    page(r, 200, setupStartPage(r.ctx(), offeredPresets()));
+  });
+  on("GET", /^\/setup\/other$/u, "user", (r) => {
+    if (needsTerms(r.account!)) return redirect(r, "/setup/welcome?next=%2Fsetup%2Fother");
+    page(r, 200, setupOtherPage(r.ctx(), offerable(), { trade: "", problems: [] }));
+  });
   // A new shop starts from a trade button (`preset`: the form is prefilled with that trade's examples), or from "Something else" (`trade`: the Operator's own words, and `template`: the kind
   // of work; the form starts empty). A bare `template` (a builder's own start, the old form) starts as it always did, with no trade.
   on("POST", /^\/setup$/u, "user", async (r) => {
+    if (needsTerms(r.account!)) return redirect(r, "/terms?next=%2Fsetup");
     const c = r.ctx();
     const preset = r.form.preset !== undefined ? offeredPresets().find((p) => p.id === r.form.preset) : undefined;
     if (r.form.preset !== undefined && !preset) return notFound(r);
@@ -1066,7 +1196,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
       shareAddress: config.calendarShareAddress ?? meta?.calendar?.shareAddress, whatsappWebhookUrl: d.shopId ? webhookUrlFor(config, d.shopId, "whatsapp") : undefined, webhookUrl: d.shopId && providerById(paymentModuleOf(d))?.gateway ? webhookUrlFor(config, d.shopId, paymentModuleOf(d)) : undefined };
   };
 
-  function checksView(r: Req, d: Draft, template: Template, problems: string[]): ChecksView {
+  async function checksView(r: Req, d: Draft, template: Template, problems: string[]): Promise<ChecksView> {
     const settings = d.shopId && shops.exists(d.shopId) ? shops.settings(d.shopId) : undefined;
     const read = d.shopId ? shops.status(d.shopId) : ({ ok: false, reason: "missing" } as const);
     const status = read.ok ? read.status : undefined;
@@ -1076,18 +1206,24 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const ownDraftSettings = own ? (settings ?? (() => { const b = own.build(d, exampleOf(template)); return b.ok ? b.settings : undefined; })()) : undefined;
     const meta = d.shopId ? shops.meta(d.shopId) : undefined;
     const files = d.shopId ? goLive.documents(d.shopId, "go-live").filter((f) => f.endsWith(".html")) : [];
+    const ready = Boolean(meta?.readyAt) && unmet.length === 0;
+    const checksStep = template.steps.indexOf("checks") + 1;
+    const activation = ready && d.shopId && shops.exists(d.shopId)
+      ? (await activationFor(d.shopId, `/setup/${d.id}/${checksStep}`)).activation
+      : undefined;
     return {
       draft: d, steps: template.steps, now: template.steps.indexOf("checks"), saved: d.saved && Boolean(settings), problems, checks: d.shopId ? goLive.stored(d.shopId) : undefined,
       ...(d.shopId && settings ? { waTemplates: waTemplates.view(d.shopId) } : {}),
       settingsOk: Boolean(settings), deployApplied: status?.deploy?.state === "applied" ? { at: status.deploy.at } : undefined, limits: status?.limits,
-      guardConfigured: Boolean(config.guardUrl), unmet, ready: Boolean(meta?.readyAt) && unmet.length === 0,
+      guardConfigured: Boolean(config.guardUrl), unmet, ready,
+      ...(activation ? { activation } : {}),
       ...(own
         ? { own: { lines: own.limitLines(d, exampleOf(template), c.lang, settings), messages: own.messages(c, ownDraftSettings ?? exampleOf(template), prices.rates["plan.business.allowance"]?.count ?? null) } }
         : { cost: costFor(d.shopId ?? "", settings ?? exampleOf(template)) }), certificate: d.shopId && files[0] ? `/shops/${d.shopId}/docs/go-live/${files[0]}` : undefined, shopId: d.shopId && shops.exists(d.shopId) ? d.shopId : undefined,
     };
   }
 
-  on("GET", /^\/setup\/([A-Za-z0-9_-]{12,40})\/(\d)$/u, "user", (r) => {
+  on("GET", /^\/setup\/([A-Za-z0-9_-]{12,40})\/(\d)$/u, "user", async (r) => {
     const d = loadDraft(r, r.params[0]);
     const template = d && templates().find((t) => t.id === d.template);
     const n = Number(r.params[1]);
@@ -1097,7 +1233,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const step = template.steps[n - 1];
     // item 11i: the Character step's first look rolls this shop's first row of faces, kept in the draft so a reload shows the same row
     if (step === "character" && !d.character) { d.character = newCharacterDraft(d.shopId ?? "shop", d.suggestCharacter); store.write(`drafts/${d.id}.json`, d); }
-    page(r, 200, step === "checks" ? setupChecksPage(r.ctx(), checksView(r, d, template, [])) : setupStepPage(r.ctx(), stepView(r, d, template, n, []), step));
+    page(r, 200, step === "checks" ? setupChecksPage(r.ctx(), await checksView(r, d, template, [])) : setupStepPage(r.ctx(), stepView(r, d, template, n, []), step));
   });
 
   on("POST", /^\/setup\/([A-Za-z0-9_-]{12,40})\/import$/u, "user", (r) => {
@@ -1166,6 +1302,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const d = loadDraft(r, r.params[0]);
     const template = d && templates().find((t) => t.id === d.template);
     if (!d || !template) return notFound(r);
+    if (needsTerms(r.account!)) return redirect(r, `/terms?next=${encodeURIComponent(`/setup/${d.id}/${template.steps.indexOf("checks") + 1}`)}`);
     const back = firstOpen(d, template, template.steps.length);
     if (back) return redirect(r, back);
     if (!d.shopId) return notFound(r);
@@ -1188,11 +1325,11 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const kept = d.editing ? shops.lock(d.shopId) : undefined;
     const lock = kept ?? `${template.id}@${own ? template.version : pathwayVersion()}`;
     const problems = built.ok ? shops.checkFolder(written(built), runtime, lock, kept !== undefined, { pathway: template.id, version: template.version }).map(w.setup.fallback) : built.errors.map(w.setup.fallback);
-    if (!built.ok || problems.length > 0) return page(r, 400, setupChecksPage(r.ctx(), { ...checksView(r, d, template, problems), saved: false }));
+    if (!built.ok || problems.length > 0) return page(r, 400, setupChecksPage(r.ctx(), { ...(await checksView(r, d, template, problems)), saved: false }));
     try { shops.writeFolder(d.shopId, { settings: written(built), runtime, lock }, d.editing ? undefined : { account: r.account!, template: template.id }, r.account!); } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       // Another shop took this name after step 1. Nothing of it was touched.
-      return page(r, 409, setupChecksPage(r.ctx(), { ...checksView(r, d, template, [w.setup.fallback("A shop with this name already exists on the server, so this one was not saved. Start the setup again with another name.")]), saved: false }));
+      return page(r, 409, setupChecksPage(r.ctx(), { ...(await checksView(r, d, template, [w.setup.fallback("A shop with this name already exists on the server, so this one was not saved. Start the setup again with another name.")])), saved: false }));
     }
     // what the shop does (a trade button's id, or the Operator's own words) is kept in the meta, once, when the shop is first saved; an edit keeps what is there
     shops.saveMeta(d.shopId, { ...shops.meta(d.shopId), ...(d.expectedBookings ? { expectedBookings: Number(d.expectedBookings) } : {}), ...(d.trade ? { trade: d.trade } : {}) });
@@ -1240,11 +1377,11 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
         d.expectedBookings = v; store.write(`drafts/${d.id}.json`, d);
         const meta = shops.meta(d.shopId); const { expectedBookings: _drop, ...rest } = meta;
         shops.saveMeta(d.shopId, v === "" ? { ...rest, schema: 1 } : { ...meta, expectedBookings: Number(v) });
-      } else return page(r, 400, setupChecksPage(r.ctx(), checksView(r, d, template, [r.ctx().w.setup.problems.expectedBad])));
+      } else return page(r, 400, setupChecksPage(r.ctx(), await checksView(r, d, template, [r.ctx().w.setup.problems.expectedBad])));
     } else {
       const owner = shops.servedBy(d.shopId);
       const result = goLive.ready(d.shopId, owner ? preparedByOf(owner) : r.account!.name);
-      if (!result.ok) return page(r, 409, setupChecksPage(r.ctx(), checksView(r, d, template, [])));
+      if (!result.ok) return page(r, 409, setupChecksPage(r.ctx(), await checksView(r, d, template, [])));
     }
     redirect(r, here);
   });
