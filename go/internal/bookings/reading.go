@@ -196,15 +196,45 @@ func (r Reading) Schema() map[string]any {
 // Decision is reading.ts `decision`: the questions (what the customer wants; which service; which free time, when the rules found no day and time and there are free times)
 // and how the answers are read (readDecision).
 func (r Reading) Decision(ruled Intent) (map[string]understanding.ChoiceQuestion, func(map[string]understanding.ChoiceAnswer, float64) (Intent, bool), bool) {
+	return r.DecisionFor("", ruled)
+}
+
+// DecisionFor narrows large service catalogues (>12 services) to the top 8 candidates using Step-0 FST + token overlap when text is available (A3), preserving exact order for small shops.
+func (r Reading) DecisionFor(text string, ruled Intent) (map[string]understanding.ChoiceQuestion, func(map[string]understanding.ChoiceAnswer, float64) (Intent, bool), bool) {
 	var slots []CandidateSlot
 	if !(ruled.Date != nil && ruled.Time != nil) && r.Slots != nil {
 		slots = r.Slots()
 	}
 	w := readingWords()
 	what := w.Questions
-	services := make([][2]string, 0, len(r.S.Services)+1)
-	for i := range r.S.Services {
-		sv := &r.S.Services[i]
+	chosenServices := r.S.Services
+	if len(chosenServices) > understanding.DefaultNarrowThreshold && text != "" {
+		cands := make([]understanding.NarrowCandidate, len(chosenServices))
+		byID := make(map[string]Service, len(chosenServices))
+		for i := range chosenServices {
+			sv := chosenServices[i]
+			byID[sv.ID] = sv
+			var aliases []string
+			for _, l := range r.S.Languages {
+				aliases = append(aliases, sv.Names[l]...)
+			}
+			cands[i] = understanding.NarrowCandidate{ID: sv.ID, Aliases: aliases}
+		}
+		var keep []string
+		if ruled.ServiceID != "" {
+			keep = []string{ruled.ServiceID}
+		}
+		narrowed := understanding.NarrowCandidates(cands, text, understanding.NarrowOptions{KeepIDs: keep})
+		chosenServices = make([]Service, 0, len(narrowed))
+		for _, nc := range narrowed {
+			if sv, ok := byID[nc.ID]; ok {
+				chosenServices = append(chosenServices, sv)
+			}
+		}
+	}
+	services := make([][2]string, 0, len(chosenServices)+1)
+	for i := range chosenServices {
+		sv := &chosenServices[i]
 		var names []string
 		for _, l := range r.S.Languages { // Object.values(s.names): the shop's languages' order
 			names = append(names, sv.Names[l]...)
@@ -226,6 +256,24 @@ func (r Reading) Decision(ruled Intent) (map[string]understanding.ChoiceQuestion
 		return readDecision(answers, ruled, slots, threshold)
 	}
 	return qs, read, true
+}
+
+// VoicePhrases collects shop service names (across configured languages) and town for per-shop WFST speech hotword biasing (A4).
+func VoicePhrases(s *Settings, town string) []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	if town != "" {
+		out = append(out, town)
+	}
+	for i := range s.Services {
+		sv := &s.Services[i]
+		for _, l := range s.Languages {
+			out = append(out, sv.Names[l]...)
+		}
+	}
+	return out
 }
 
 func chosen(a understanding.ChoiceAnswer) float64 { return a.Probabilities[a.Choice] } // model.ts chosenProbability: 0 when the choice has no probability

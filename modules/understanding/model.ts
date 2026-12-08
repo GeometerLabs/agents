@@ -106,8 +106,8 @@ export interface Reading<I extends IntentBase, C, O extends ParseOptionsBase = P
   shape(answer: unknown): unknown;
   /** Is the rules' reading enough on its own? Then no model is asked. */
   sure(ruled: I): boolean;
-  /** The questions for a decision model, and how to read its answers. Left out: the template has no decision step. */
-  decision?(context: C, ruled: I, options: O): Promise<DecisionPlan<I>>;
+  /** The questions for a decision model, and how to read its answers. Left out: the template has no decision step. Optional `text` is the redacted customer message for top-K narrowing on large catalogues. */
+  decision?(context: C, ruled: I, options: O, text?: string): Promise<DecisionPlan<I>>;
   /** After the language model answered: put back what the rules read and the model may have missed. */
   merge?(modelIntent: I, ruled: I): I;
 }

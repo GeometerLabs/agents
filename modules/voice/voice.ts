@@ -30,12 +30,12 @@ export interface VoiceService {
    * restart); at the limit nothing is asked of the provider. The same note (same media id or address) asked twice within half an hour gets the first answer again with
    * no call: a step that runs again after a Guard wait must not pay twice.
    */
-  hear(ref: MediaRef, o?: { notesToday?: number }): Promise<Heard>;
+  hear(ref: MediaRef, o?: { notesToday?: number; phrases?: readonly string[] }): Promise<Heard>;
   /**
    * Listen to audio already in hand (integration of items 11d and 11e: the owner's hold-to-record on their page, which the runtime keeps in memory only, never
    * on disk). The same limits, cost and answers as `hear`; `memo` names the recording, so a step that runs again gets the first answer and is not charged twice.
    */
-  hearAudio(audio: Audio, o?: { notesToday?: number; memo?: string }): Promise<Heard>;
+  hearAudio(audio: Audio, o?: { notesToday?: number; memo?: string; phrases?: readonly string[] }): Promise<Heard>;
 }
 
 export interface VoiceDeps {
@@ -44,6 +44,8 @@ export interface VoiceDeps {
   rate: SpeechRate;
   languages: readonly Language[];
   clock: Clock;
+  /** Optional bounded shop hotwords (services, items, town; no customer PII) passed to the speech provider. */
+  phrases?: readonly string[];
   /** Longest voice note to listen to; the plain speech-to-text endpoints are for under 30 seconds. */
   maxSeconds?: number;
   /** Voice notes listened to in a day (the shop's local day); default 200. The count is kept in the shop's saved state (ai-state.ts addSpeech), not here. */
@@ -82,19 +84,19 @@ export function createVoice(deps: VoiceDeps): VoiceService {
       if ((o.notesToday ?? 0) >= perDay) return no("daily_cap");
       let audio;
       try { audio = await fetchAudio(deps.media, ref); } catch (e) { deps.log?.(`A voice note could not be fetched (${(e as Error).message}).`); return no("failed"); }
-      return listenTo(audio, memo);
+      return listenTo(audio, memo, o.phrases ?? deps.phrases);
     },
     async hearAudio(audio, o = {}) {
       const memo = o.memo ? `audio:${o.memo}` : "";
       const before = answeredBefore(memo);
       if (before) return before;
       if ((o.notesToday ?? 0) >= perDay) return no("daily_cap");
-      return listenTo(audio, memo);
+      return listenTo(audio, memo, o.phrases ?? deps.phrases);
     },
   };
 
   /** The part both doors share once the audio is in hand: its length, the limit, the provider's words, the cost and the confidence. */
-  async function listenTo(audio: Audio, memo: string): Promise<Heard> {
+  async function listenTo(audio: Audio, memo: string, phrases?: readonly string[]): Promise<Heard> {
     // The length is read from the audio itself: it is needed for the limit and for the cost, and nothing else gives it. A file with no readable length is not sent on.
     // Ogg Opus (a WhatsApp voice note, a recording from Firefox) or, item 11i, WebM Opus (a recording from Android's Chrome, which cannot record Ogg); each reader
     // checks the file's own first bytes, so the type a browser claimed decides nothing.
@@ -102,7 +104,11 @@ export function createVoice(deps: VoiceDeps): VoiceService {
     if (seconds === null) return no("unreadable");
     if (seconds > maxSeconds) return remember(memo, no("too_long", { seconds }));
     let transcript;
-    try { transcript = await provider.transcribe(audio, deps.languages); }
+    try {
+      transcript = phrases && phrases.length > 0
+        ? await provider.transcribe(audio, deps.languages, { phrases })
+        : await provider.transcribe(audio, deps.languages);
+    }
     catch (e) { deps.log?.(`A voice note could not be transcribed (${(e as Error).message}).`); return no("failed", { seconds }); }
     const cost = sttCostMicroInr(deps.rate, seconds);
     if (lowConfidence(transcript)) return remember(memo, no("low_confidence", { costMicroInr: cost, seconds }));

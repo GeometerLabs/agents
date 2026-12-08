@@ -54,12 +54,13 @@ type config struct {
 	} `json:"provider"`
 	Area      string `json:"area"`
 	Assistant *struct {
-		MonthlyMicroInr float64                    `json:"monthlyMicroInr"`
-		DailyCalls      float64                    `json:"dailyCalls"`
-		PerBuyerPerDay  float64                    `json:"perBuyerPerDay"`
-		Model           *understanding.ModelConfig `json:"model"`
-		AgentTokenFile  string                     `json:"agentTokenFile"`
-		Provider        string                     `json:"provider"`
+		MonthlyMicroInr float64                       `json:"monthlyMicroInr"`
+		DailyCalls      float64                       `json:"dailyCalls"`
+		PerBuyerPerDay  float64                       `json:"perBuyerPerDay"`
+		Model           *understanding.ModelConfig    `json:"model"`
+		Decision        *understanding.DecisionConfig `json:"decision"`
+		AgentTokenFile  string                        `json:"agentTokenFile"`
+		Provider        string                        `json:"provider"`
 	} `json:"assistant"`
 }
 
@@ -119,6 +120,14 @@ func assistantFrom(c *config, now func() int64) *directory.Assistant {
 			return nil
 		}
 		cfg.Model = *a.Model
+	}
+	if a.Decision != nil {
+		if dec := understanding.NewSystemOne(a.Decision); dec != nil {
+			cfg.Decision = dec
+			if a.Decision.Threshold != nil {
+				cfg.Threshold = *a.Decision.Threshold
+			}
+		}
 	}
 	return directory.NewAssistant(cfg)
 }

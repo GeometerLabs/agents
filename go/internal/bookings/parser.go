@@ -26,7 +26,8 @@ func nameRe(name string) *language.Regex {
 }
 
 // findService is rule-parser.ts findService: the service whose name is in the words, the longest name winning (by UTF-16 length; the first found on a tie). Names are tried in the
-// order the TypeScript's names object has them: the shop's languages' order, as settings.ts fills it.
+// order the TypeScript's names object has them: the shop's languages' order, as settings.ts fills it. When no exact name matches, a Step-0 AliasFST edit-distance-1 fallback
+// resolves unambiguous single-character typos (e.g. "hairct" -> "haircut") at zero model cost.
 func findService(t string, s *Settings) string {
 	best, bestLen := "", -1
 	for i := range s.Services {
@@ -39,7 +40,45 @@ func findService(t string, s *Settings) string {
 			}
 		}
 	}
-	return best
+	if best != "" || len(s.Services) == 0 {
+		return best
+	}
+	return findServiceFST(t, s)
+}
+
+var serviceFSTCache sync.Map
+
+func serviceFST(s *Settings) *language.AliasFST {
+	if cached, ok := serviceFSTCache.Load(s); ok {
+		return cached.(*language.AliasFST)
+	}
+	var entries []language.FSTEntry
+	for i := range s.Services {
+		sv := &s.Services[i]
+		for _, l := range s.Languages {
+			for _, name := range sv.Names[l] {
+				entries = append(entries, language.FSTEntry{Alias: name, ID: sv.ID})
+			}
+		}
+	}
+	fst := language.NewAliasFST(entries, 0)
+	serviceFSTCache.Store(s, fst)
+	return fst
+}
+
+func findServiceFST(t string, s *Settings) string {
+	matches := serviceFST(s).Scan(t)
+	if len(matches) == 0 {
+		return ""
+	}
+	// Accept only when all FST matches point to one unambiguous service ID.
+	id := matches[0].ID
+	for _, m := range matches[1:] {
+		if m.ID != id {
+			return ""
+		}
+	}
+	return id
 }
 
 // ParseIntent is rule-parser.ts parseIntent: pure, with no model.

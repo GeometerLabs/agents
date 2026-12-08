@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from typing import Sequence
 
 import numpy as np
 
@@ -19,6 +20,7 @@ from .audio import SAMPLE_RATE, decode
 from .config import INDIC_LANGUAGES, LANGUAGES, SECONDS_GRACE, Settings
 from .engines import Heard, LanguageGuesser, Transcriber
 from .errors import SpeechError
+from .wfst_bias import sanitize_phrases
 
 
 @dataclass(frozen=True)
@@ -63,12 +65,13 @@ class SpeechService:
         # useful with at least one engine; a missing one is reported on the request that needs it
         return self.indic is not None or self.english is not None
 
-    def transcribe(self, audio: bytes, hint: str | None) -> Result:
+    def transcribe(self, audio: bytes, hint: str | None, phrases: Sequence[str] | None = None) -> Result:
         if not audio:
             raise SpeechError(400, "No audio came with the request.")
         if len(audio) > self.settings.max_bytes:
             raise SpeechError(413, f"This audio is larger than {self.settings.max_bytes // (1024 * 1024)} MB. Please send a shorter voice note.")
         language = normalise_hint(hint)
+        clean_phrases = sanitize_phrases(phrases) if phrases else []
         samples = decode(audio, ffmpeg=self.settings.ffmpeg, max_seconds=self.settings.max_seconds, grace=SECONDS_GRACE)
         seconds = samples.size / SAMPLE_RATE
         if not self._slots.acquire(blocking=False):
@@ -77,7 +80,7 @@ class SpeechService:
             if not self._run.acquire(timeout=self.settings.wait_seconds):
                 raise SpeechError(503, "The speech service is busy with other notes. Please try again in a few seconds.", retry_after=5)
             try:
-                heard, model = self._route(samples, language)
+                heard, model = self._route(samples, language, phrases=clean_phrases or None)
             finally:
                 self._run.release()
         finally:
@@ -96,10 +99,12 @@ class SpeechService:
             raise SpeechError(503, "The Hindi, Malayalam and Kannada speech model is not installed on this server yet. The server admin needs to run fetch-models.")
         return self.indic
 
-    def _route(self, samples: np.ndarray, language: str | None) -> tuple[Heard, str]:
+    def _route(self, samples: np.ndarray, language: str | None, phrases: Sequence[str] | None = None) -> tuple[Heard, str]:
         if language is None:
             language = self._detect(samples)  # None here means "Indic, let the model choose among hi / ml / kn"
         engine = self._engine(language)
+        if phrases:
+            return engine.transcribe(samples, language, phrases=phrases), engine.model
         return engine.transcribe(samples, language), engine.model
 
     def _detect(self, samples: np.ndarray) -> str | None:

@@ -5,10 +5,17 @@ package voice
 // step that runs again without a second call).
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +130,121 @@ func TestTheServiceListensOnceAndSaysWhyNot(t *testing.T) {
 	}
 	if m := FailedMarks(Heard{Reason: "low_confidence", CostMicroInr: 50000, Provider: "p", Model: "m", Seconds: 5, HasSeconds: true}); m["step"] != "rules" || m["speechSeconds"] != "5.0" || m["voice"] != "low_confidence" {
 		t.Fatalf("the record's marks of a paid note that was not used: %v", m)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func parseMultipartParts(t *testing.T, r *http.Request) map[string][]byte {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("content-type"))
+	if err != nil || mediaType != "multipart/form-data" {
+		t.Fatalf("expected multipart/form-data, got %q (%v)", r.Header.Get("content-type"), err)
+	}
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	parts := map[string][]byte{}
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("reading multipart part: %v", err)
+		}
+		data, err := io.ReadAll(p)
+		if err != nil {
+			t.Fatalf("reading multipart part body: %v", err)
+		}
+		parts[p.FormName()] = data
+	}
+	return parts
+}
+
+func TestSanitizePhrasesEnforcesBoundsAndStripsControls(t *testing.T) {
+	if got := SanitizePhrases(nil); got != nil {
+		t.Fatalf("expected nil for nil phrases, got %v", got)
+	}
+	raw := []string{
+		"  Kottayam\r\nVillage\x00\x07  ",
+		"kottayam village",
+		"\t\n\x01",
+		strings.Repeat("A", 90),
+	}
+	for i := 0; i < 80; i++ {
+		raw = append(raw, fmt.Sprintf("item-%d", i))
+	}
+	got := SanitizePhrases(raw)
+	if len(got) != MaxPhrases {
+		t.Fatalf("expected %d phrases, got %d", MaxPhrases, len(got))
+	}
+	if got[0] != "Kottayam Village" {
+		t.Fatalf("unexpected first phrase: %q", got[0])
+	}
+	if len([]rune(got[1])) != MaxPhraseChars {
+		t.Fatalf("expected phrase capped at %d runes, got %d", MaxPhraseChars, len([]rune(got[1])))
+	}
+}
+
+func TestGeometerSpeechOmitsEmptyPhrasesAndSerializesProvidedPhrases(t *testing.T) {
+	var seen []map[string][]byte
+	wire, err := NewWire("http://g-speech.test", "Geometer speech", 5_000, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, parseMultipartParts(t, r))
+		body := `{"text":"Kottayam","language":"en","confidence":0.92}`
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewBufferString(body)),
+		}, nil
+	})
+
+	audio := note(t, 5)
+
+	// 1. No phrases configured -> `phrases` multipart part is omitted completely.
+	plain := NewGeometerSpeech(wire, nil)
+	tr, err := plain.Transcribe(audio, "audio/ogg", []string{"en", "hi"})
+	if err != nil || tr.Text != "Kottayam" || tr.Language != "en" {
+		t.Fatalf("plain transcribe failed: %+v, %v", tr, err)
+	}
+	if _, has := seen[0]["phrases"]; has {
+		t.Fatalf("expected no phrases part when omitted, got %q", string(seen[0]["phrases"]))
+	}
+	if !bytes.Equal(seen[0]["file"], audio) {
+		t.Fatalf("audio bytes did not match")
+	}
+
+	// 2. Empty/control-only phrases -> still omitted.
+	empty := NewGeometerSpeech(wire, []string{"  \n\t\x00 "})
+	if _, err := empty.Transcribe(audio, "audio/ogg", []string{"en"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := seen[1]["phrases"]; has {
+		t.Fatalf("expected no phrases part for blank phrases, got %q", string(seen[1]["phrases"]))
+	}
+
+	// 3. Non-empty phrases configured -> serialized cleanly as a JSON array.
+	withPhrases := NewGeometerSpeech(wire, []string{"Kottayam\n", "kottayam", "Masala Dosa"})
+	if _, err := withPhrases.Transcribe(audio, "audio/ogg", []string{"en"}); err != nil {
+		t.Fatal(err)
+	}
+	wantJSON := `["Kottayam","Masala Dosa"]`
+	if got := string(seen[2]["phrases"]); got != wantJSON {
+		t.Fatalf("phrases part = %q, want %q", got, wantJSON)
+	}
+
+	// 4. Service.SetPhrases forwards bounded phrases through PhraseProvider.
+	svc := New(plain, nil, 0, []string{"en"}, func() int64 { return 1_000 }, 30, 10, nil)
+	svc.SetPhrases([]string{"Idukki", "Munnar"})
+	h := svc.HearAudio(audio, "audio/ogg", 0, "p1")
+	if !h.OK || h.Text != "Kottayam" {
+		t.Fatalf("service hear with phrases failed: %+v", h)
+	}
+	if got := string(seen[3]["phrases"]); got != `["Idukki","Munnar"]` {
+		t.Fatalf("service phrases part = %q, want %q", got, `["Idukki","Munnar"]`)
 	}
 }

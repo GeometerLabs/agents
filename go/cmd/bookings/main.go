@@ -137,6 +137,7 @@ func run(folder string) error {
 		if kit.Voice, err = voice.Build(c, kit.Settings.Languages, now, log); err != nil {
 			return runtime.ClientError{Msg: err.Error()}
 		}
+		kit.Voice.SetPhrases(bookings.VoicePhrases(kit.Settings, client.Settings.Town))
 	}
 	kit.Router = runtime.RouterFor[bookings.Intent](&client.Config, bookings.Reading{S: kit.Settings}, log)
 	// item 11h: where a WhatsApp booking's own page lives, read fresh from the deployer's pages.json (start.ts pageBase: the pages domain's address, else this server's)

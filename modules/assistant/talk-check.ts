@@ -10,6 +10,7 @@
 //      written from the record, say that something happened;
 //   5. no link and no phone number but the shop's own, the length cap, and the speaker's language.
 // It is pure and imports nothing that reads disk. A word list can miss a phrase; it fails closed where it can (an unlisted number word is still caught by check 2).
+import { AhoCorasick } from "../language/ahocorasick.ts";
 import { checkText } from "../language/check.ts";
 import type { CheckFacts } from "../language/check.ts";
 import { languageOfScript, plain } from "../language/format.ts";
@@ -41,6 +42,22 @@ const CLAIM_WORDS: Record<ClaimKind, RegExp> = {
 /** Words that say something happened. Only the template's own messages, written from the record, may say these. */
 export const COMPLETION = U(`${NB}(?:booked|confirmed|paid|refunded|cancell?ed|canceled|sent|scheduled|reserved|completed|done|processed|credited|rescheduled|moved)${NL}|बुक हो|बुक कर दि|बुक कर लि|कन्फर्म हो|कन्फर्म कर|पक्की हो|भुगतान हो|भुगतान कर दि|पेमेंट हो|रिफंड हो|रिफंड कर दि|रद्द हो|रद्द कर दि|रद्द कर दी|भेज दि|भेज दी|बुक ചെയ്തു|ബുക്ക് ചെയ്തു|ബുക്ക് ആയി|ഉറപ്പിച്ചു|ഉറപ്പായി|പണമടച്ചു|പേയ്മെന്റ് ലഭിച്ചു|റീഫണ്ട് ചെയ്തു|റദ്ദാക്കി|റദ്ദായി|അയച്ചു|ಬುಕ್ ಮಾಡಲಾಗಿದೆ|ಬುಕ್ ಆಗಿದೆ|ದೃಢಪಡಿಸಲಾಗಿದೆ|ಖಚಿತವಾಗಿದೆ|ಪಾವತಿಸಲಾಗಿದೆ|ಪಾವತಿ ಆಗಿದೆ|ರೀಫಂಡ್ ಮಾಡಲಾಗಿದೆ|ರದ್ದುಮಾಡಲಾಗಿದೆ|ರದ್ದಾಗಿದೆ|ಕಳುಹಿಸಲಾಗಿದೆ`);
 
+/** Single-pass compiled Aho-Corasick DFA over all 4-language completion phrases (A5; mirrors COMPLETION exactly). */
+const COMPLETION_AC = new AhoCorasick([
+  ...["booked", "confirmed", "paid", "refunded", "cancelled", "canceled", "sent", "scheduled", "reserved", "completed", "done", "processed", "credited", "rescheduled", "moved"].map((pattern) => ({ pattern, tag: "completion", wordBoundary: true })),
+  ...["बुक हो", "बुक कर दि", "बुक कर लि", "कन्फर्म हो", "कन्फर्म कर", "पक्की हो", "भुगतान हो", "भुगतान कर दि", "पेमेंट हो", "रिफंड हो", "रिफंड कर दि", "रद्द हो", "रद्द कर दि", "रद्द कर दी", "भेज दि", "भेज दी", "बुक ചെയ്തു", "ബുക്ക് ചെയ്തു", "ബുക്ക് ആയി", "ഉറപ്പിച്ചു", "ഉറപ്പായി", "പണമടച്ചു", "പേയ്മെന്റ് ലഭിച്ചു", "റീഫണ്ട് ചെയ്തു", "റദ്ദാക്കി", "റദ്ദായി", "അയച്ചു", "ಬುಕ್ ಮಾಡಲಾಗಿದೆ", "ಬುಕ್ ಆಗಿದೆ", "ದೃಢಪಡಿಸಲಾಗಿದೆ", "ಖಚಿತವಾಗಿದೆ", "ಪಾವತಿಸಲಾಗಿದೆ", "ಪಾವತಿ ಆಗಿದೆ", "ರೀಫಂಡ್ ಮಾಡಲಾಗಿದೆ", "ರದ್ದುಮಾಡಲಾಗಿದೆ", "ರದ್ದಾಗಿದೆ", "ಕಳುಹಿಸಲಾಗಿದೆ"].map((pattern) => ({ pattern, tag: "completion", wordBoundary: false })),
+]);
+
+/** Single-pass compiled Aho-Corasick DFA over literal 4-language claim stems (fast-path ahead of regex lookaheads). */
+const CLAIMS_AC = new AhoCorasick([
+  ...["guarantee", "guaranteed", "guarantees", "guaranteeing", "promise", "promised", "promises", "promising", "assure", "assured", "assures", "assurance", "for sure", "definitely", "certainly", "absolutely", "sure thing", "no doubt", "100%", "100 %"].map((pattern) => ({ pattern, tag: "assure", wordBoundary: true })),
+  ...["गारंटी", "गारण्टी", "वादा", "पक्का", "यक़ीन", "यकीन", "भरोसा दिल", "ഉറപ്പ്", "ഉറപ്പാ", "വാക്ക് നൽ", "ഗ്യാരണ്ടി", "ഗ്യാരന്റി", "ಖಾತರಿ", "ಖಾತ್ರಿ", "ಭರವಸೆ", "ಗ್ಯಾರಂಟಿ", "ವಾಗ್ದಾನ"].map((pattern) => ({ pattern, tag: "assure", wordBoundary: false })),
+  ...["we'll", "i will make sure", "will be honored", "will be honoured", "has agreed", "has approved", "is allowed"].map((pattern) => ({ pattern, tag: "speaks_for_owner", wordBoundary: true })),
+  ...["मालिक ने", "मालिक कहते", "मालिक ने कहा", "हम करेंगे", "हम देंगे", "करवा देंगे", "ഉടമ പറഞ്ഞു", "ഉടമ സമ്മതിച്ചു", "ഉടമ അനുവദിച്ചു", "ഞങ്ങൾ ചെയ്യും", "ഞങ്ങൾ തരും", "ಮಾಲೀಕರು ಹೇಳಿ", "ಮಾಲೀಕರು ಒಪ್ಪಿ", "ನಾವು ಮಾಡುತ್ತೇವೆ", "ನಾವು ಕೊಡುತ್ತೇವೆ"].map((pattern) => ({ pattern, tag: "speaks_for_owner", wordBoundary: false })),
+  ...["complimentary", "discount", "discounts", "discounted", "waive", "waived", "waives", "waiver", "refund", "refunds", "refunded", "cashback", "no charge", "on the house", "half price", "offer you", "offers you"].map((pattern) => ({ pattern, tag: "money_off", wordBoundary: true })),
+  ...["मुफ़्त", "मुफ्त", "फ्री", "डिस्काउंट", "छूट", "रिफंड", "माफ़", "माफ", "सौजन्य", "സൗജന്യം", "ഫ്രീ", "ഡിസ്കൗണ്ട്", "ഇളവ്", "റീഫണ്ട്", "ഒഴിവാക്ക", "ಉಚಿತ", "ಫ್ರೀ", "ಡಿಸ್ಕೌಂಟ್", "ರಿಯಾಯಿತಿ", "ರೀಫಂಡ್", "ಮನ್ನಾ"].map((pattern) => ({ pattern, tag: "money_off", wordBoundary: false })),
+]);
+
 /** Number words and fractions a reply may not use unless the same word is in a source it names ("half price" needs a source that says half). */
 // Exported (with COMPLETION, PERCENT, LINK and LONG_DIGITS) for go/scripts/gen_patterns.ts: the Go runtime checks the owner's talk with the same sources.
 export const NUMBER_WORDS = U(`${NB}(?:half|quarter|double|twice|triple|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozen)${NL}|आधा|आधी|दोगुना|दुगना|दस|बीस|तीस|चालीस|पचास|साठ|सत्तर|अस्सी|नब्बे|പകുതി|ഇരട്ടി|പത്ത്|ഇരുപത്|മുപ്പത്|നാൽപ്പത്|അമ്പത്|അറുപത്|ഏഴുപത്|എൺപത്|തൊണ്ണൂറ്|ಅರ್ಧ|ದುಪ್ಪಟ್ಟು|ಹತ್ತು|ಇಪ್ಪತ್ತು|ಮೂವತ್ತು|ನಲವತ್ತು|ಐವತ್ತು|ಅರವತ್ತು|ಎಪ್ಪತ್ತು|ಎಂಭತ್ತು|ತೊಂಬತ್ತು`);
@@ -48,10 +65,11 @@ export const PERCENT = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent|प्रतिशत|�
 export const LINK = /(?:https?:\/\/|www\.)[^\s)]+|\b(?:[a-z0-9-]+\.)+(?:com|in|dev|co|org|net|app|io|me|link)(?:\/[^\s)]*)?/giu;
 export const LONG_DIGITS = /\d[\d\s().+-]{6,}\d/gu;
 
-/** Which kinds of claim a text states. */
+/** Which kinds of claim a text states (Aho-Corasick single-pass DFA first, regex fallback for lookahead/pattern forms like "free(?! slot)" or "\\d% off"). */
 export function claimKindsOf(text: string): ClaimKind[] {
+  const hit = new Set(CLAIMS_AC.matchedTags(text));
   const t = norm(text);
-  return (Object.keys(CLAIM_WORDS) as ClaimKind[]).filter((k) => CLAIM_WORDS[k].test(t));
+  return (Object.keys(CLAIM_WORDS) as ClaimKind[]).filter((k) => hit.has(k) || CLAIM_WORDS[k].test(t));
 }
 
 /** The numbers (integers and decimals, in any digit script) a text states. */
@@ -95,8 +113,8 @@ export function checkTalk(i: CheckInput): TalkCheck {
   // 1. every named source exists and is in this speaker's scope
   for (const s of i.answer.sentences) for (const id of s.sources) if (!byId.has(id)) return fail(1, `a sentence names the source "${id}", which is not one this speaker may see`);
 
-  // 4. completion words: refused, whatever they rest on (checked before the numbers so the record says the plainer reason)
-  for (const s of i.answer.sentences) if (COMPLETION.test(norm(s.text))) return fail(4, "a sentence says that something was done; only the shop's own messages, written from the record, say that");
+  // 4. completion words: refused, whatever they rest on (single-pass Aho-Corasick DFA, checked before numbers so the record says the plainer reason)
+  for (const s of i.answer.sentences) if (COMPLETION_AC.hasMatch(s.text)) return fail(4, "a sentence says that something was done; only the shop's own messages, written from the record, say that");
 
   // 3. claims and commitments: to a customer, each needs a note for everyone or a setting that says the same kind of thing
   if (i.role === "customer") {

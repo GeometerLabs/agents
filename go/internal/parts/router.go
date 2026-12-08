@@ -10,9 +10,15 @@ package parts
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/GeometerLabs/agents/go/internal/runtime"
+	"github.com/GeometerLabs/agents/go/internal/understanding"
 )
+
+// DefaultDecisionThreshold is the calibrated probability floor required for the optional System One
+// tie-breaker to route a tied or unclaimed (ClaimNone) turn without asking disambiguation buttons.
+const DefaultDecisionThreshold = 0.80
 
 // askWindowMs is how long the shop waits for the answer to its question; a later message is read on its own and the one asked about is not acted on.
 const askWindowMs = 30 * 60_000
@@ -47,6 +53,81 @@ func decide(claims []runtime.Claim, first int) decision {
 		return decision{part: tied[0], why: "claimed"}
 	}
 	return decision{part: -1, ask: tied, why: "tied"}
+}
+
+// PartOption describes one candidate part for the optional System One tie-breaker.
+type PartOption struct {
+	Index       int
+	Name        string
+	Description string
+}
+
+// decideWithDecision runs the deterministic claim rule first, and on a tied or unclaimed (ClaimNone) turn
+// optionally asks a calibrated System One decision model (`dec`). Only when the chosen part's probability
+// meets or exceeds `threshold` (default DefaultDecisionThreshold = 0.80) does it resolve the route; below
+// threshold, on "unsure", on error, or when `dec == nil`, it falls back to the deterministic result
+// (disambiguation buttons on "tied", or `first` on "nobody").
+func decideWithDecision(claims []runtime.Claim, first int, text string, options []PartOption, dec *understanding.SystemOne, threshold float64) decision {
+	d := decide(claims, first)
+	if d.why == "claimed" || dec == nil || strings.TrimSpace(text) == "" || len(options) < 2 {
+		return d
+	}
+
+	var candidates []PartOption
+	if d.why == "tied" {
+		wanted := make(map[int]bool, len(d.ask))
+		for _, idx := range d.ask {
+			wanted[idx] = true
+		}
+		for _, opt := range options {
+			if wanted[opt.Index] {
+				candidates = append(candidates, opt)
+			}
+		}
+	} else {
+		candidates = options
+	}
+	if len(candidates) < 2 {
+		return d
+	}
+
+	criteria := make([][2]string, 0, len(candidates)+1)
+	byName := make(map[string]int, len(candidates))
+	for _, c := range candidates {
+		desc := c.Description
+		if desc == "" {
+			desc = c.Name
+		}
+		criteria = append(criteria, [2]string{c.Name, desc})
+		byName[c.Name] = c.Index
+	}
+	criteria = append(criteria, [2]string{"unsure", "unclear which part of the shop this message belongs to"})
+
+	questions := map[string]understanding.ChoiceQuestion{
+		"part": {
+			Instructions: "A message arrived at a shop with multiple workflows. Pick which workflow it belongs to, or unsure if ambiguous.",
+			Criteria:     criteria,
+		},
+	}
+
+	res, why := dec.Decide(understanding.Redact(text), questions)
+	if why != "" {
+		return d
+	}
+	ans, ok := res.Answers["part"]
+	if !ok || ans.Choice == "unsure" {
+		return d
+	}
+	if threshold <= 0 {
+		threshold = DefaultDecisionThreshold
+	}
+	if understanding.ChosenProbability(ans) < threshold {
+		return d
+	}
+	if idx, ok := byName[ans.Choice]; ok {
+		return decision{part: idx, why: "decision"}
+	}
+	return d
 }
 
 // routerState is the router's part of the saved state.

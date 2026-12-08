@@ -18,9 +18,11 @@ class FakeEngine:
     def __init__(self, model: str, languages: tuple[str, ...], text: str = "hello", chosen: str | None = None, confidence: float | None = 0.9) -> None:
         self.model, self.languages, self.text, self.chosen, self.confidence = model, languages, text, chosen, confidence
         self.calls: list[tuple[int, str | None]] = []
+        self.phrase_calls: list[list[str] | None] = []
 
-    def transcribe(self, samples: np.ndarray, language: str | None) -> Heard:
+    def transcribe(self, samples: np.ndarray, language: str | None, phrases=None) -> Heard:
         self.calls.append((samples.size, language))
+        self.phrase_calls.append(list(phrases) if phrases is not None else None)
         return Heard(self.text, language or self.chosen or self.languages[0], self.confidence)
 
 
@@ -47,9 +49,11 @@ def tone_wav(seconds: float, rate: int = 16_000, hz: float = 440.0) -> bytes:
     return buf.getvalue()
 
 
-def multipart_body(file: bytes, language: str | None = None, boundary: str = "XBOUNDARYX") -> tuple[bytes, str]:
+def multipart_body(file: bytes, language: str | None = None, boundary: str = "XBOUNDARYX", phrases: str | None = None) -> tuple[bytes, str]:
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="voice-note"\r\nContent-Type: audio/ogg\r\n\r\n'.encode(), file, b"\r\n"]
     if language is not None:
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n{language}\r\n'.encode())
+    if phrases is not None:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="phrases"\r\n\r\n{phrases}\r\n'.encode())
     parts.append(f"--{boundary}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"

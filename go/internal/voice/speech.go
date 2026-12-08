@@ -8,7 +8,8 @@ package voice
 // Media (Meta): the webhook carries a media id. GET /{version}/{media_id} (through the WhatsApp Guard) answers {url, mime_type, file_size}; the url is downloaded through the media
 // Guard, and only from a host the settings name (`downloadHosts`): only its path and query go on, so this code cannot ask for anything else.
 //
-// The speech service: POST /stt, multipart/form-data with one part `file` (the note as it came) -> 200 {"text", "language", "confidence" (optional, 0 to 1)}.
+// The speech service: POST /stt, multipart/form-data with part `file` (the note as it came) and optional part `phrases` (JSON array of bounded shop hotwords, omitted when empty)
+// -> 200 {"text", "language", "confidence" (optional, 0 to 1)}.
 
 import (
 	"bytes"
@@ -22,11 +23,67 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/GeometerLabs/agents/go/internal/guard"
 )
+
+// MaxPhrases and MaxPhraseChars bound contextual biasing phrases sent to POST /stt (item A4).
+const (
+	MaxPhrases     = 64
+	MaxPhraseChars = 40
+)
+
+// SanitizePhrases trims control characters and newlines, collapses whitespace, caps each phrase at MaxPhraseChars runes,
+// deduplicates case-insensitively, and caps the count at MaxPhrases. Returns nil when no valid phrases remain.
+func SanitizePhrases(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(raw), MaxPhrases))
+	seen := make(map[string]struct{}, min(len(raw), MaxPhrases))
+	for _, item := range raw {
+		var b strings.Builder
+		b.Grow(len(item))
+		for _, r := range item {
+			switch {
+			case r == '\r' || r == '\n' || r == '\t':
+				b.WriteByte(' ')
+			case unicode.IsControl(r):
+				continue
+			default:
+				b.WriteRune(r)
+			}
+		}
+		cleaned := strings.Join(strings.Fields(b.String()), " ")
+		if cleaned == "" {
+			continue
+		}
+		runes := []rune(cleaned)
+		if len(runes) > MaxPhraseChars {
+			cleaned = strings.TrimSpace(string(runes[:MaxPhraseChars]))
+		}
+		if cleaned == "" {
+			continue
+		}
+		key := strings.ToLower(cleaned)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, cleaned)
+		if len(out) >= MaxPhrases {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // MaxAudioBytes is media.ts MAX_AUDIO_BYTES: a voice note is a few hundred kilobytes, so more is refused rather than read.
 const MaxAudioBytes = 2 * 1024 * 1024
@@ -147,22 +204,39 @@ func NewWire(base, what string, timeoutMs int, token string) (*Wire, error) {
 
 // Request sends one call: `file` (when not nil) as a multipart body's one part, and reads at most maxBytes of the reply (0: 16 MB).
 func (w *Wire) Request(method, path string, query url.Values, mime string, maxBytes int, file ...[]byte) (WireReply, error) {
+	if len(file) > 0 {
+		return w.RequestForm(method, path, query, mime, maxBytes, file[0], nil)
+	}
+	return w.request(method, path, query, nil, "", maxBytes)
+}
+
+// RequestForm sends a multipart/form-data call with `file` and optional extra text fields (omitted when empty), reading at most maxBytes of the reply (0: 16 MB).
+func (w *Wire) RequestForm(method, path string, query url.Values, mime string, maxBytes int, file []byte, fields map[string]string) (WireReply, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Disposition", `form-data; name="file"; filename="voice-note"`)
+	h.Set("Content-Type", mime)
+	part, _ := mw.CreatePart(h)
+	_, _ = part.Write(file)
+	if len(fields) > 0 {
+		ks := make([]string, 0, len(fields))
+		for k := range fields {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+		for _, k := range ks {
+			_ = mw.WriteField(k, fields[k])
+		}
+	}
+	_ = mw.Close()
+	return w.request(method, path, query, &buf, mw.FormDataContentType(), maxBytes)
+}
+
+func (w *Wire) request(method, path string, query url.Values, body io.Reader, contentType string, maxBytes int) (WireReply, error) {
 	target := strings.TrimRight(w.base, "/") + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
-	}
-	var body io.Reader
-	contentType := ""
-	if len(file) > 0 {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		h := textproto.MIMEHeader{}
-		h.Set("Content-Disposition", `form-data; name="file"; filename="voice-note"`)
-		h.Set("Content-Type", mime)
-		part, _ := mw.CreatePart(h)
-		_, _ = part.Write(file[0])
-		_ = mw.Close()
-		body, contentType = &buf, mw.FormDataContentType()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), w.timeout)
 	defer cancel()
@@ -213,7 +287,15 @@ func (w *Wire) Request(method, path string, query url.Values, mime string, maxBy
 }
 
 // geometerSpeech is geometer.ts createGeometerSpeech: the client of Geometer's own speech service (open-source models in one container Geometer runs).
-type geometerSpeech struct{ wire *Wire }
+type geometerSpeech struct {
+	wire    *Wire
+	phrases []string
+}
+
+// NewGeometerSpeech builds Geometer's speech client over `wire` with optional bounded shop hotwords (`phrases`).
+func NewGeometerSpeech(wire *Wire, phrases []string) Provider {
+	return geometerSpeech{wire: wire, phrases: SanitizePhrases(phrases)}
+}
 
 func (geometerSpeech) Name() string  { return "geometer" }
 func (geometerSpeech) Model() string { return "geometer-speech" }
@@ -221,7 +303,30 @@ func (geometerSpeech) Model() string { return "geometer-speech" }
 var shopLanguages = []string{"en", "hi", "ml", "kn"} // languages.ts LANGUAGES
 
 func (g geometerSpeech) Transcribe(audio []byte, mime string, languages []string) (Transcript, error) {
-	reply, err := g.wire.Request("POST", "/stt", nil, mime, 0, audio)
+	return g.transcribe(audio, mime, languages, g.phrases)
+}
+
+func (g geometerSpeech) TranscribeWithPhrases(audio []byte, mime string, languages, phrases []string) (Transcript, error) {
+	effective := phrases
+	if effective == nil {
+		effective = g.phrases
+	}
+	return g.transcribe(audio, mime, languages, effective)
+}
+
+func (g geometerSpeech) transcribe(audio []byte, mime string, languages, phrases []string) (Transcript, error) {
+	clean := SanitizePhrases(phrases)
+	var (
+		reply WireReply
+		err   error
+	)
+	// Only append the `phrases` multipart field when non-empty so wire requests without phrases stay byte-identical.
+	if len(clean) > 0 {
+		encoded, _ := json.Marshal(clean)
+		reply, err = g.wire.RequestForm("POST", "/stt", nil, mime, 0, audio, map[string]string{"phrases": string(encoded)})
+	} else {
+		reply, err = g.wire.Request("POST", "/stt", nil, mime, 0, audio)
+	}
 	if err != nil {
 		return Transcript{}, err
 	}

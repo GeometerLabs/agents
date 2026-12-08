@@ -352,6 +352,18 @@ func (a *agent) onMessage(ev map[string]any, m messaging.InboundMessage) error {
 		}
 	}
 	d := decide(claims, 0)
+	if a.k.Decision != nil && d.why != "claimed" {
+		opts := make([]PartOption, len(a.k.parts))
+		for i, p := range a.k.parts {
+			n := namesOf(p, "en")
+			desc := n.Customer
+			if owner {
+				desc = n.Owner
+			}
+			opts[i] = PartOption{Index: i, Name: p.Name, Description: desc}
+		}
+		d = decideWithDecision(claims, 0, m.Text, opts, a.k.Decision, a.k.DecisionThreshold)
+	}
 	if len(d.ask) > 0 {
 		return a.ask(ev, m, d.ask, owner, lang)
 	}

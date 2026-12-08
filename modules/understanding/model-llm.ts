@@ -13,6 +13,7 @@
 // is a few plain words and never contains what the model said, because that can echo the customer's message.
 import type { IntentBase, IntentParser, ParseOptionsBase, ParseResult, Reading, TokenUsage } from "./model.ts";
 import { isObj } from "./model.ts";
+import { jsonSchemaToGbnf } from "./gbnf.ts";
 
 export interface ModelConfig {
   wire: "openai" | "anthropic";
@@ -21,10 +22,14 @@ export interface ModelConfig {
   model: string;
   /** How long to wait for the whole answer before reading the message with the rule parser. Default 8000. */
   timeoutMs?: number;
-  /** The most the model may write. The answer is a few dozen tokens; room is left for models that think first. Default 1024. */
+  /** The most the model may write. The answer is a few dozen tokens; room is left for models that think first. Default 1024 (or 192 when thinking is explicitly false on openai). */
   maxTokens?: number;
   /** openai wire: "json_schema" (default) where the provider supports it, "json_object" where it does not. */
   responseFormat?: "json_schema" | "json_object";
+  /** openai wire: set to false to suppress reasoning/thinking blocks on local/reasoning SLMs (tightens default max_tokens to 192 and sends chat_template_kwargs: { enable_thinking: false }). Unset leaves the wire unchanged. */
+  thinking?: boolean;
+  /** openai wire: compile the call's JSON schema to a GBNF `grammar` field for local llama.cpp servers. Unset/false leaves the wire unchanged. */
+  useGrammar?: boolean;
   /** anthropic wire: how hard the model thinks ("low" suits reading a short message). Left out unless set, because older models refuse it. */
   effort?: "low" | "medium" | "high";
   /** Anything else a provider needs in the request body, merged over ours (for example { max_completion_tokens: 1024, max_tokens: null }). */
@@ -33,6 +38,7 @@ export interface ModelConfig {
 
 export const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MAX_TOKENS = 1024;
+export const DEFAULT_NO_THINKING_MAX_TOKENS = 192;
 export const ANTHROPIC_VERSION = "2026-10-21"; // not a secret: the API version the request shape is written for (the bundle writes the same value into the model Guard)
 
 type Obj = Record<string, unknown>;
@@ -64,12 +70,13 @@ function readAnthropic(body: unknown): Reply {
 }
 
 /** What one call asks: the system text, the one user message, and the JSON schema of the answer. */
-export interface JsonCall { system: string; user: string; schema: Record<string, unknown>; /** The schema's name on the openai wire. */ name?: string }
+export interface JsonCall { system: string; user: string; schema: Record<string, unknown>; /** The schema's name on the openai wire. */ name?: string; /** Optional llama.cpp GBNF grammar override for local servers. */ grammar?: string }
 
 /** The request for one wire: where it goes and what it carries. */
 function request(config: ModelConfig, call: JsonCall): { url: string; headers: Record<string, string>; body: Obj } {
   const base = config.baseUrl.replace(/\/+$/, "");
-  const maxTokens = config.maxTokens ?? DEFAULT_MAX_TOKENS;
+  const defaultMax = config.wire === "openai" && config.thinking === false ? DEFAULT_NO_THINKING_MAX_TOKENS : DEFAULT_MAX_TOKENS;
+  const maxTokens = config.maxTokens ?? defaultMax;
   if (config.wire === "anthropic") {
     return {
       url: `${base}/v1/messages`,
@@ -85,12 +92,15 @@ function request(config: ModelConfig, call: JsonCall): { url: string; headers: R
   const responseFormat = config.responseFormat === "json_object"
     ? { type: "json_object" }
     : { type: "json_schema", json_schema: { name: call.name ?? "intent", strict: true, schema: call.schema } };
+  const grammar = call.grammar ?? (config.useGrammar ? jsonSchemaToGbnf(call.schema) : undefined);
   return {
     url: `${base}/chat/completions`,
     headers: { "content-type": "application/json" },
     body: {
       model: config.model, max_tokens: maxTokens, temperature: 0, response_format: responseFormat,
       messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],
+      ...(config.thinking === false ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+      ...(grammar !== undefined ? { grammar } : {}),
       ...config.extraBody,
     },
   };

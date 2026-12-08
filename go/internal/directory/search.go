@@ -237,6 +237,13 @@ func SearchListings(deps SearchDeps, request SearchRequest) Searched {
 	}
 	now := deps.now()
 	hits := deps.Index.Candidates(query)
+	// Step-0 FST edit-distance-1 town fallback: if a typed town had zero exact index hits, resolve an unambiguous typo against indexed towns.
+	if len(hits) == 0 && query.Town != "" {
+		if matchedTown, _, ok := matchIndexedTown(query.Town, deps.Index.Towns(500)); ok && matchedTown != "" && !strings.EqualFold(matchedTown, query.Town) {
+			query.Town = matchedTown
+			hits = deps.Index.Candidates(query)
+		}
+	}
 	byKey := map[string]Hit{}
 	cands := make([]Candidate, len(hits))
 	for i, h := range hits {

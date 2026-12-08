@@ -181,12 +181,12 @@ function runtimeFacts(server: ServerConfig, panel: PanelRuntime, pins: Pins, pro
     if (isObj(v) && (v.baseUrl !== undefined || v.agentTokenFile !== undefined)) notes.push(`services.${what}: the bundle sets baseUrl and agentTokenFile itself (the shop's own Guard), so what runtime.json says there is not used.`);
   }
 
-  let parser: { wire: string; model: string; timeoutMs?: number } | undefined;
+  let parser: { wire: string; model: string; timeoutMs?: number; thinking?: boolean; useGrammar?: boolean } | undefined;
   if (panel.parser !== undefined) {
     const p = isObj(panel.parser) ? panel.parser : {};
     if (p.wire !== server.model.wire) problems.push({ rule: "model-matches-guard", message: `runtime.json asks for the "${String(p.wire)}" wire, but this server's model Guard speaks "${server.model.wire}". Use "${server.model.wire}".` });
     else if (p.model !== server.model.model) problems.push({ rule: "model-matches-guard", message: `runtime.json asks for the model "${String(p.model)}", but this server's model Guard allows only "${server.model.model}" and would refuse every call. Use "${server.model.model}".` });
-    else parser = { wire: p.wire as string, model: p.model as string, ...(typeof p.timeoutMs === "number" ? { timeoutMs: p.timeoutMs } : {}) };
+    else parser = { wire: p.wire as string, model: p.model as string, ...(typeof p.timeoutMs === "number" ? { timeoutMs: p.timeoutMs } : {}), ...(typeof p.thinking === "boolean" ? { thinking: p.thinking } : {}), ...(typeof p.useGrammar === "boolean" ? { useGrammar: p.useGrammar } : {}) };
     if (p.baseUrl !== undefined || p.agentTokenFile !== undefined) notes.push("parser: the bundle sets baseUrl and agentTokenFile itself (the server's model Guard).");
   }
   // Block M: the talk's own model block, the same shape as the parser's. The server's model Guard allows ONE model (`model-pin`), so a talk model of another name would be
@@ -397,7 +397,7 @@ export function planShop(server: ServerConfig, shop: ShopFolder, versions: Parti
         push: { baseUrl: guardUrl(names.guard(shop.name, "push")), agentTokenFile: `${SECRETS}/agent_push`, ...(server.pages && server.pushRelay ? { relayKey: server.pushRelay.publicKey, relayShop: shop.name } : {}) },
         timeoutMs: facts.timeoutMs,
       },
-      ...(facts.parser ? { parser: { wire: facts.parser.wire, baseUrl: modelBaseUrl(server.model), model: facts.parser.model, agentTokenFile: `${SECRETS}/agent_model`, ...(facts.parser.timeoutMs !== undefined ? { timeoutMs: facts.parser.timeoutMs } : {}) } } : {}),
+      ...(facts.parser ? { parser: { wire: facts.parser.wire, baseUrl: modelBaseUrl(server.model), model: facts.parser.model, agentTokenFile: `${SECRETS}/agent_model`, ...(facts.parser.timeoutMs !== undefined ? { timeoutMs: facts.parser.timeoutMs } : {}), ...(facts.parser.thinking !== undefined ? { thinking: facts.parser.thinking } : {}), ...(facts.parser.useGrammar !== undefined ? { useGrammar: facts.parser.useGrammar } : {}) } } : {}),
     };
     // Item 11h: a runtime pinned to a version from before 14 Nov 2026 knows no push service and needs WhatsApp. Push is then left out (with its Guard), and a shop with no
     // WhatsApp is refused, since such a runtime would not start.

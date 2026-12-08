@@ -165,6 +165,65 @@ func findItems(t string, c *ParseContext) []IntentLine {
 	return lines
 }
 
+// FindItemsFST is the Step-0/Step-1 AliasFST edit-distance-1 menu resolver (A2):
+// resolves unambiguous single-character typos (e.g. "2 masla dosa") with surrounding quantity extraction
+// without altering ParseIntent's strict word-boundary parity with JavaScript rule-parser.ts.
+func FindItemsFST(t string, c *ParseContext) []IntentLine {
+	text := language.BlankWrittenDate(language.Canon(t))
+	order := c.languageOrder()
+	var entries []language.FSTEntry
+	for i := range c.Menu {
+		item := &c.Menu[i]
+		for _, l := range order {
+			for _, n := range item.Names[l] {
+				entries = append(entries, language.FSTEntry{Alias: language.Canon(n), ID: item.ID})
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	fst := language.NewAliasFST(entries, 0)
+	matches := fst.Scan(text)
+	if len(matches) == 0 {
+		return nil
+	}
+	normText := language.NormaliseAlias(text)
+	toks := strings.Fields(normText)
+	var lines []IntentLine
+	for _, m := range matches {
+		if m.ID == "" {
+			continue
+		}
+		qty := 1
+		if m.EndToken < len(toks) {
+			after := strings.Join(toks[m.EndToken:min(len(toks), m.EndToken+3)], " ")
+			if a := pat("quantityAfter").Find(after); a != nil {
+				qty, _ = strconv.Atoi(a.Group(1))
+			}
+		}
+		if qty == 1 && m.StartToken > 0 {
+			before := strings.Join(toks[max(0, m.StartToken-3):m.StartToken], " ")
+			if b := pat("quantityBefore").Find(before); b != nil {
+				qty = quantityOf(b.Group(1))
+			}
+		}
+		found := -1
+		for i := range lines {
+			if lines[i].ItemID == m.ID {
+				found = i
+				break
+			}
+		}
+		if found >= 0 {
+			lines[found].Qty += qty
+		} else {
+			lines = append(lines, IntentLine{ItemID: m.ID, Qty: qty})
+		}
+	}
+	return lines
+}
+
 // findSlots is rule-parser.ts findSlots: the slots a name in the message stands for ("lunch" is the lunch slot for pickup and the one for delivery).
 func findSlots(t string, c *ParseContext) []string {
 	var ids []string

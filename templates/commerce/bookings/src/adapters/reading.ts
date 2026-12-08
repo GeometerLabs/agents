@@ -1,6 +1,7 @@
 // What is particular to Bookings in understanding a message (the shared readers are in modules/understanding/): its rules, its intents, the checks on a
 // model's answer, the prompt, and the questions a System One decision model is asked. The router and the language-model parser take this as their `reading`.
 import { chosenProbability } from "../../../../../modules/understanding/model.ts";
+import { DEFAULT_NARROW_THRESHOLD, narrowCandidates } from "../../../../../modules/understanding/narrow.ts";
 import type { ChoiceAnswer, ChoiceQuestion } from "../../../../../modules/understanding/system-one.ts";
 import type { DecisionPlan, Reading } from "../../../../../modules/understanding/model.ts";
 import { coerceIntent } from "./model.ts";
@@ -34,13 +35,23 @@ export function rulesAreSure(i: Intent): boolean {
   }
 }
 
-function questionsFor(context: ParseContext, slots: CandidateSlot[]): Record<string, ChoiceQuestion> {
+function questionsFor(context: ParseContext, slots: CandidateSlot[], text?: string, ruledServiceId?: string): Record<string, ChoiceQuestion> {
+  // Narrow large catalogues (> 12 services) to the top 8 candidates via Step-0 FST + token overlap so
+  // small decision models stay sharp, always retaining an exact rule match; small shops pass through unchanged.
+  const services = context.services.length > DEFAULT_NARROW_THRESHOLD
+    ? narrowCandidates(
+      context.services.map((s) => ({ id: s.id, aliases: Object.values(s.names).flat(), service: s })),
+      text ?? "",
+      { keepIds: ruledServiceId ? [ruledServiceId] : undefined },
+    ).map((c) => c.service)
+    : context.services;
+
   const questions: Record<string, ChoiceQuestion> = {
     intent: { type: "choice", instructions: `${WHAT}What does the customer want?`, criteria: INTENT_LABELS },
     service: {
       type: "choice", instructions: `${WHAT}Which of the shop's services does the customer mean?`,
       criteria: {
-        ...Object.fromEntries(context.services.map((s) => [s.id, Object.values(s.names).flat().join(" / ")])),
+        ...Object.fromEntries(services.map((s) => [s.id, Object.values(s.names).flat().join(" / ")])),
         [NO_SERVICE]: "no service is named or meant",
       },
     },
@@ -93,9 +104,9 @@ export const bookingsReading: Reading<Intent, ParseContext, ParseOptions> = {
   schema: intentSchema,
   shape: toIntentShape,
   sure: rulesAreSure,
-  async decision(context, ruled, options): Promise<DecisionPlan<Intent>> {
+  async decision(context, ruled, options, text): Promise<DecisionPlan<Intent>> {
     const slots = !(ruled.date && ruled.time) && options.slots ? await options.slots().catch(() => []) : [];
-    return { questions: questionsFor(context, slots), read: (answers, threshold) => readDecision(answers, ruled, slots, threshold) };
+    return { questions: questionsFor(context, slots, text, ruled.serviceId), read: (answers, threshold) => readDecision(answers, ruled, slots, threshold) };
   },
   merge(intent, ruled) {
     if (!intent.serviceId && ruled.serviceId) intent.serviceId = ruled.serviceId;

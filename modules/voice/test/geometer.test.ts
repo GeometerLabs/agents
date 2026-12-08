@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createGeometerSpeech, GEOMETER_SPEECH_ROUTES } from "../geometer.ts";
+import { MAX_PHRASE_CHARS, MAX_PHRASES, sanitizePhrases } from "../speech.ts";
 import { readSpeech } from "../config.ts";
 import { createVoice } from "../voice.ts";
 import { fakeVoiceNote, scriptedWire } from "../standin.ts";
@@ -67,4 +68,44 @@ test("left out, the provider is Geometer's own with no price: zero rupees per ca
     const heard = await voice.hear({ url: "https://m.example.com/a" });
     assert.ok(heard.ok && heard.costMicroInr === 0 && Math.abs(heard.seconds - 9) < 0.01 && heard.provider === "geometer");
   } finally { await s.close(); }
+});
+
+test("phrases are omitted from the multipart form when empty and serialized cleanly as bounded JSON when provided", async () => {
+  const seenForms: FormData[] = [];
+  const wire = {
+    async request(_method: "GET" | "POST", _path: string, o?: { form?: FormData }) {
+      if (o?.form) seenForms.push(o.form);
+      return { status: 200, contentType: "application/json", bytes: new Uint8Array(), json: { text: "Kottayam", language: "en", confidence: 0.91 } };
+    },
+  };
+  const audio = { bytes: fakeVoiceNote(4), mime: "audio/ogg" };
+
+  // 1. Omitted or empty phrases -> NO `phrases` part on the wire (byte-identical to pre-A4).
+  const plain = createGeometerSpeech({ baseUrl: "http://x.stand-in", wire });
+  await plain.transcribe(audio, ["en", "hi"]);
+  await plain.transcribe(audio, ["en", "hi"], { phrases: [] });
+  await plain.transcribe(audio, ["en", "hi"], { phrases: ["  \n\t\x00  "] });
+  assert.equal(seenForms.length, 3);
+  for (const form of seenForms) {
+    assert.equal(form.has("phrases"), false, "empty/omitted phrases must not add a multipart field");
+    assert.deepEqual([...form.keys()], ["file"]);
+  }
+
+  // 2. Per-call `phrases` -> sanitized JSON array appended as `phrases` field.
+  await plain.transcribe(audio, ["en", "hi"], { phrases: ["  Kottayam\n", "kottayam", "Masala\x00 Dosa"] });
+  assert.equal(seenForms[3].get("phrases"), JSON.stringify(["Kottayam", "Masala Dosa"]));
+
+  // 3. Default `phrases` on config and via `createVoice` -> forwarded cleanly.
+  const configured = createGeometerSpeech({ baseUrl: "http://x.stand-in", phrases: ["Idukki", "Munnar"], wire });
+  await configured.transcribe(audio, ["en"]);
+  assert.equal(seenForms[4].get("phrases"), JSON.stringify(["Idukki", "Munnar"]));
+  // Explicit empty override suppresses default phrases on that call.
+  await configured.transcribe(audio, ["en"], { phrases: [] });
+  assert.equal(seenForms[5].has("phrases"), false);
+
+  // 4. `sanitizePhrases` enforces 64-item and 40-char bounds.
+  const huge = ["A".repeat(80), ...Array.from({ length: 80 }, (_, i) => `item-${i}`)];
+  const bounded = sanitizePhrases(huge);
+  assert.equal(bounded.length, MAX_PHRASES);
+  assert.equal(bounded[0].length, MAX_PHRASE_CHARS);
 });

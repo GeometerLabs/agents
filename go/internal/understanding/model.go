@@ -44,16 +44,24 @@ type ModelConfig struct {
 	AgentTokenFile string `json:"agentTokenFile"`
 	Provider       string `json:"provider"`
 	KeyEnv         string `json:"keyEnv"`
+	// Thinking when explicitly false tightens default max_tokens to NoThinkingMaxTokens (192) and sends
+	// chat_template_kwargs: { enable_thinking: false } on the OpenAI wire. Nil leaves wire bytes unchanged.
+	Thinking *bool `json:"thinking,omitempty"`
+	// UseGrammar when true compiles Call.Schema to a GBNF `grammar` field for local llama.cpp servers.
+	UseGrammar bool `json:"useGrammar,omitempty"`
+	// ExtraBody merges provider-specific fields over the base request body (e.g. overriding chat_template_kwargs).
+	ExtraBody map[string]any `json:"extraBody,omitempty"`
 	// Rate is a builder's own price for a model they host, for provider "self-hosted" (runtime.json parser.rate).
 	Rate *budget.BuilderRate `json:"rate"`
 }
 
 // The defaults of the two uses: the talk (talk.ts TALK_TIMEOUT_MS, TALK_MAX_TOKENS) and the router's language step (model-llm.ts DEFAULT_TIMEOUT_MS, DEFAULT_MAX_TOKENS).
 const (
-	TalkTimeoutMs   = 12_000
-	TalkMaxTokens   = 1200
-	ParserTimeoutMs = 8000
-	ParserMaxTokens = 1024
+	TalkTimeoutMs       = 12_000
+	TalkMaxTokens       = 1200
+	ParserTimeoutMs     = 8000
+	ParserMaxTokens     = 1024
+	NoThinkingMaxTokens = 192
 )
 
 // Model is one configured model.
@@ -81,15 +89,22 @@ type Call struct {
 	System, User string
 	Schema       any
 	Name         string
+	// Grammar optionally carries a llama.cpp GBNF grammar string on the wire (or is compiled from Schema when ModelConfig.UseGrammar is true).
+	Grammar string
 }
 
 // The request body, as structs so its members go out in the order model-llm.ts writes them (a map would sort them).
 type wireBody struct {
-	Model          string        `json:"model"`
-	MaxTokens      int           `json:"max_tokens"`
-	Temperature    int           `json:"temperature"`
-	ResponseFormat wireFormat    `json:"response_format"`
-	Messages       []wireMessage `json:"messages"`
+	Model              string              `json:"model"`
+	MaxTokens          int                 `json:"max_tokens"`
+	Temperature        int                 `json:"temperature"`
+	ResponseFormat     wireFormat          `json:"response_format"`
+	Messages           []wireMessage       `json:"messages"`
+	ChatTemplateKwargs *chatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
+	Grammar            string              `json:"grammar,omitempty"`
+}
+type chatTemplateKwargs struct {
+	EnableThinking bool `json:"enable_thinking"`
 }
 type wireFormat struct {
 	Type       string     `json:"type"`
@@ -127,7 +142,11 @@ func Open(cfg ModelConfig, bearer string, client *http.Client, timeoutMs, maxTok
 		m.Cfg.TimeoutMs = timeoutMs
 	}
 	if m.Cfg.MaxTokens <= 0 {
-		m.Cfg.MaxTokens = maxTokens
+		if m.Cfg.Thinking != nil && !*m.Cfg.Thinking {
+			m.Cfg.MaxTokens = NoThinkingMaxTokens
+		} else {
+			m.Cfg.MaxTokens = maxTokens
+		}
 	}
 	return m
 }
@@ -171,13 +190,42 @@ func (m *Model) Ask(c Call) Answer { return m.AskContext(context.Background(), c
 // AskContext makes the one call within the caller's context (the directory's: a buyer who has gone away ends it), and never longer than the model's timeout.
 func (m *Model) AskContext(parent context.Context, c Call) Answer {
 	// JSON.stringify's bytes: the members in model-llm.ts's order, and `<`, `>` and `&` as they are (Go's json.Marshal would write \u003c; both read back the same)
+	wb := wireBody{
+		Model:          m.Cfg.Model,
+		MaxTokens:      m.Cfg.MaxTokens,
+		Temperature:    0,
+		ResponseFormat: wireFormat{Type: "json_schema", JSONSchema: wireSchema{Name: c.Name, Strict: true, Schema: c.Schema}},
+		Messages:       []wireMessage{{Role: "system", Content: c.System}, {Role: "user", Content: c.User}},
+	}
+	if m.Cfg.Thinking != nil && !*m.Cfg.Thinking {
+		wb.ChatTemplateKwargs = &chatTemplateKwargs{EnableThinking: false}
+	}
+	grammar := c.Grammar
+	if grammar == "" && m.Cfg.UseGrammar && c.Schema != nil {
+		if compiled, err := CompileGBNF(c.Schema); err == nil {
+			grammar = compiled
+		}
+	}
+	wb.Grammar = grammar
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(wireBody{Model: m.Cfg.Model, MaxTokens: m.Cfg.MaxTokens, Temperature: 0,
-		ResponseFormat: wireFormat{Type: "json_schema", JSONSchema: wireSchema{Name: c.Name, Strict: true, Schema: c.Schema}},
-		Messages:       []wireMessage{{Role: "system", Content: c.System}, {Role: "user", Content: c.User}}})
+	_ = enc.Encode(wb)
 	body := bytes.TrimRight(buf.Bytes(), "\n")
+	if len(m.Cfg.ExtraBody) > 0 {
+		var merged map[string]any
+		if json.Unmarshal(body, &merged) == nil {
+			for k, v := range m.Cfg.ExtraBody {
+				merged[k] = v
+			}
+			buf.Reset()
+			enc2 := json.NewEncoder(&buf)
+			enc2.SetEscapeHTML(false)
+			if enc2.Encode(merged) == nil {
+				body = bytes.TrimRight(buf.Bytes(), "\n")
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(m.Cfg.TimeoutMs)*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(m.Cfg.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))

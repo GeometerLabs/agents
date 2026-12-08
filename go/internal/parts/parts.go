@@ -23,6 +23,7 @@ import (
 	"github.com/GeometerLabs/agents/go/internal/orders"
 	"github.com/GeometerLabs/agents/go/internal/runtime"
 	"github.com/GeometerLabs/agents/go/internal/stockorders"
+	"github.com/GeometerLabs/agents/go/internal/understanding"
 )
 
 // Pathway and Version are what a parts shop's pathway.lock names (templates/commerce/parts/package.json; parts_test.go holds them together).
@@ -56,6 +57,9 @@ type Settings struct {
 type Kit struct {
 	parts   []*Part
 	carried string
+	// Decision is an optional calibrated System One tie-breaker for tied/ClaimNone routing turns (nil = off).
+	Decision          *understanding.SystemOne
+	DecisionThreshold float64
 }
 
 var (

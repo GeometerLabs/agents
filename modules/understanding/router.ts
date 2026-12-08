@@ -116,7 +116,7 @@ export function createRouter<I extends IntentBase, C, O extends ParseOptionsBase
       tried.push("decision");
       const spend: Spend = { step: "decision", provider: step1.client.kind, model: step1.client.model, usage: { inputTokens: 0, outputTokens: 0 } };
       try {
-        const plan = await reading.decision!(context, ruled, parseOptions);
+        const plan = await reading.decision!(context, ruled, parseOptions, stripped);
         const decision = await step1.client.decide(stripped, plan.questions);
         spend.usage = decision.usage;
         spends.push(spend);

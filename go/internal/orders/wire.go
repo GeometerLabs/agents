@@ -59,6 +59,7 @@ func (k *Kit) Wire(w runtime.Wiring) error {
 		if k.Voice, err = voice.Build(c, k.Settings.Languages, now, log); err != nil {
 			return runtime.ClientError{Msg: err.Error()}
 		}
+		k.Voice.SetPhrases(voicePhrases(k.Settings, client.Settings.Town))
 	}
 	// how the shop reads a customer's words past the rules (the decision model and the language model of runtime.json), over internal/orders/reading
 	k.Router = runtime.RouterFor[reading.Intent](&client.Config, ReadingOf(k.Settings), log)
@@ -93,3 +94,21 @@ func (k *Kit) Wire(w runtime.Wiring) error {
 
 // Started is what needs the runtime: the licence.
 func (k *Kit) Started(rt *runtime.Runtime) { k.Licence = rt.LicenceNow }
+
+// voicePhrases collects menu item names and town for per-shop WFST speech hotword biasing (A4).
+func voicePhrases(s *Settings, town string) []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	if town != "" {
+		out = append(out, town)
+	}
+	for i := range s.Menu {
+		item := &s.Menu[i]
+		for _, l := range s.Languages {
+			out = append(out, item.Names[l]...)
+		}
+	}
+	return out
+}

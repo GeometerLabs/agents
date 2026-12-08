@@ -32,6 +32,7 @@ type Config struct {
 	MaxSeconds   int
 	NotesPerDay  int
 	TimeoutMs    int
+	Phrases      []string // optional bounded shop hotwords (services, items, town; never customer PII)
 }
 
 var (
@@ -233,5 +234,5 @@ func Build(c *Config, languages []string, now func() int64, log func(string)) (*
 			langs = append(langs, l)
 		}
 	}
-	return New(geometerSpeech{speech}, src, c.InrPerMinute, langs, now, c.MaxSeconds, c.NotesPerDay, log), nil
+	return New(geometerSpeech{wire: speech, phrases: SanitizePhrases(c.Phrases)}, src, c.InrPerMinute, langs, now, c.MaxSeconds, c.NotesPerDay, log), nil
 }

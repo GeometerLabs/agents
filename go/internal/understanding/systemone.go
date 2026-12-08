@@ -72,6 +72,11 @@ type SystemOne struct {
 
 // NewSystemOne is systemOneFromEnv: Jev without its key is nil (the step is simply off; the caller says so). Laya needs no key.
 func NewSystemOne(c *DecisionConfig) *SystemOne {
+	return NewSystemOneWithClient(c, nil)
+}
+
+// NewSystemOneWithClient builds a SystemOne client using the provided http.Client (nil uses guard.HTTPClient).
+func NewSystemOneWithClient(c *DecisionConfig, client *http.Client) *SystemOne {
 	if c == nil {
 		return nil
 	}
@@ -95,18 +100,31 @@ func NewSystemOne(c *DecisionConfig) *SystemOne {
 	if kind == "" {
 		kind = "system-one"
 	}
-	return &SystemOne{Kind: kind, Model: c.Model, url: url, key: key, timeoutMs: t, client: guard.HTTPClient(nil, 0)}
+	if client == nil {
+		client = guard.HTTPClient(nil, 0)
+	}
+	return &SystemOne{Kind: kind, Model: c.Model, url: url, key: key, timeoutMs: t, client: client}
+}
+
+// ChosenProbability returns the model's calibrated probability for its chosen label (0..1), matching model.ts chosenProbability.
+func ChosenProbability(a ChoiceAnswer) float64 {
+	return a.Probabilities[a.Choice]
 }
 
 // Decide asks the choice questions about `state`. The error is a few plain words (never what the model said, a key or the message).
 func (s *SystemOne) Decide(state string, questions map[string]ChoiceQuestion) (Decision, string) {
+	return s.DecideContext(context.Background(), state, questions)
+}
+
+// DecideContext asks the choice questions within the caller's context and never longer than the client's timeout.
+func (s *SystemOne) DecideContext(parent context.Context, state string, questions map[string]ChoiceQuestion) (Decision, string) {
 	qs := map[string]any{}
 	for name, q := range questions {
 		crit := orderedPairs(q.Criteria)
 		qs[name] = map[string]any{"type": "choice", "criteria": crit, "instructions": q.Instructions}
 	}
 	body, _ := json.Marshal(map[string]any{"state": state, "model": s.Model, "questions": qs})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(s.timeoutMs)*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(s.timeoutMs)*time.Millisecond)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {

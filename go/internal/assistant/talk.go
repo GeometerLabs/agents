@@ -53,6 +53,18 @@ type TalkAnswer struct {
 
 var collapse = regexp.MustCompile(`[` + language.JSSpace + `]+`)
 
+// completionAC is the compiled single-pass Aho-Corasick DFA over all 4-language completion words (A5, mirrors talk-check.ts COMPLETION).
+var completionAC = func() *language.AhoCorasick {
+	var pats []language.ACPattern
+	for _, w := range []string{"booked", "confirmed", "paid", "refunded", "cancelled", "canceled", "sent", "scheduled", "reserved", "completed", "done", "processed", "credited", "rescheduled", "moved"} {
+		pats = append(pats, language.ACPattern{Pattern: w, Tag: "completion", WordBoundary: true})
+	}
+	for _, w := range []string{"बुक हो", "बुक कर दि", "बुक कर लि", "कन्फर्म हो", "कन्फर्म कर", "पक्की हो", "भुगतान हो", "भुगतान कर दि", "पेमेंट हो", "रिफंड हो", "रिफंड कर दि", "रद्द हो", "रद्द कर दि", "रद्द कर दी", "भेज दि", "भेज दी", "बुक ചെയ്തു", "ബുക്ക് ചെയ്തു", "ബുക്ക് ആയി", "ഉറപ്പിച്ചു", "ഉറപ്പായി", "പണമടച്ചു", "പേയ്മെന്റ് ലഭിച്ചു", "റീഫണ്ട് ചെയ്തു", "റദ്ദാക്കി", "റദ്ദായി", "അയച്ചു", "ಬುಕ್ ಮಾಡಲಾಗಿದೆ", "ಬುಕ್ ಆಗಿದೆ", "ದೃಢಪಡಿಸಲಾಗಿದೆ", "ಖಚಿತವಾಗಿದೆ", "ಪಾವತಿಸಲಾಗಿದೆ", "ಪಾವತಿ ಆಗಿದೆ", "ರೀಫಂಡ್ ಮಾಡಲಾಗಿದೆ", "ರದ್ದುಮಾಡಲಾಗಿದೆ", "ರದ್ದಾಗಿದೆ", "ಕಳುಹಿಸಲಾಗಿದೆ"} {
+		pats = append(pats, language.ACPattern{Pattern: w, Tag: "completion", WordBoundary: false})
+	}
+	return language.NewAhoCorasick(pats)
+}()
+
 // SourceLines is talk-prompt.ts `sourceLines`.
 func SourceLines(sources []TalkSource) string {
 	if len(sources) == 0 {
@@ -260,9 +272,9 @@ func CheckTalk(in TalkInput) TalkCheck {
 			}
 		}
 	}
-	// 4. completion words, whatever they rest on
+	// 4. completion words, whatever they rest on (single-pass Aho-Corasick DFA)
 	for _, s := range a.Sentences {
-		if language.P("talk.completion").Test(norm(s.Text)) {
+		if completionAC.HasMatch(s.Text) {
 			return fail(4, "a sentence says that something was done; only the shop's own messages, written from the record, say that")
 		}
 	}

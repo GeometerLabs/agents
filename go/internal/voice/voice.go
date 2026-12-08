@@ -79,6 +79,11 @@ type Provider interface {
 	Transcribe(audio []byte, mime string, languages []string) (Transcript, error)
 }
 
+// PhraseProvider is an optional Provider extension accepting bounded shop hotwords (item A4).
+type PhraseProvider interface {
+	TranscribeWithPhrases(audio []byte, mime string, languages, phrases []string) (Transcript, error)
+}
+
 // Defaults of voice.ts: the plain speech-to-text endpoints are for under 30 seconds; 200 notes a day.
 const (
 	DefaultMaxSeconds  = 30
@@ -94,6 +99,7 @@ type Service struct {
 	media       *MediaSource
 	rate        float64 // rupees a minute listened (runtime.json speech.rate.sttInrPerMinute)
 	languages   []string
+	phrases     []string // optional bounded shop hotwords (services, items, town; no customer PII)
 	now         func() int64
 	maxSeconds  float64
 	notesPerDay int
@@ -101,6 +107,14 @@ type Service struct {
 	mu          sync.Mutex
 	memo        map[string]memoEntry
 	order       []string
+}
+
+// SetPhrases configures optional bounded shop hotwords forwarded to providers implementing PhraseProvider.
+func (s *Service) SetPhrases(phrases []string) {
+	clean := SanitizePhrases(phrases)
+	s.mu.Lock()
+	s.phrases = clean
+	s.mu.Unlock()
 }
 
 type memoEntry struct {
@@ -193,7 +207,22 @@ func (s *Service) listenTo(audio []byte, mime, memo string) Heard {
 	if seconds > s.maxSeconds {
 		return s.remember(memo, s.no("too_long", 0, &seconds))
 	}
-	t, err := s.provider.Transcribe(audio, mime, s.languages)
+	s.mu.Lock()
+	phrases := s.phrases
+	s.mu.Unlock()
+	var (
+		t   Transcript
+		err error
+	)
+	if len(phrases) > 0 {
+		if pp, ok := s.provider.(PhraseProvider); ok {
+			t, err = pp.TranscribeWithPhrases(audio, mime, s.languages, phrases)
+		} else {
+			t, err = s.provider.Transcribe(audio, mime, s.languages)
+		}
+	} else {
+		t, err = s.provider.Transcribe(audio, mime, s.languages)
+	}
 	if err != nil {
 		s.log(fmt.Sprintf("A voice note could not be transcribed (%s).", err.Error()))
 		return s.no("failed", 0, &seconds)

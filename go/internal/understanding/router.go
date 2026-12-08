@@ -39,6 +39,11 @@ type Shaper interface {
 	Shape(answer any) any
 }
 
+// TextDecision is an optional extension of Reading allowing Decision questions to narrow large catalogues using the redacted customer message text (A3).
+type TextDecision[I any] interface {
+	DecisionFor(text string, ruled I) (map[string]ChoiceQuestion, func(map[string]ChoiceAnswer, float64) (I, bool), bool)
+}
+
 // Router is the three steps, with the steps this shop has (nil: not configured, or its key is not in the environment).
 type Router[I any] struct {
 	Reading   Reading[I]
@@ -125,7 +130,16 @@ func (r *Router[I]) Parse(text string, o Options, nowMs int64) (I, Understood, s
 	reason := ""
 
 	// step 1: the decision model, for the languages it is trusted with; left out while paused, but only when the language model is there to take over
-	questions, read, hasQuestions := r.Reading.Decision(ruled)
+	var (
+		questions    map[string]ChoiceQuestion
+		read         func(map[string]ChoiceAnswer, float64) (I, bool)
+		hasQuestions bool
+	)
+	if td, ok := any(r.Reading).(TextDecision[I]); ok {
+		questions, read, hasQuestions = td.DecisionFor(stripped, ruled)
+	} else {
+		questions, read, hasQuestions = r.Reading.Decision(ruled)
+	}
 	langs := r.Languages
 	if len(langs) == 0 {
 		langs = DefaultDecisionLanguages

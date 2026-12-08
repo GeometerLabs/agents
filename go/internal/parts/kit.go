@@ -13,6 +13,7 @@ import (
 	"github.com/GeometerLabs/agents/go/internal/messaging"
 	"github.com/GeometerLabs/agents/go/internal/orders"
 	"github.com/GeometerLabs/agents/go/internal/runtime"
+	"github.com/GeometerLabs/agents/go/internal/understanding"
 )
 
 var (
@@ -50,6 +51,14 @@ func (k *Kit) Wire(w runtime.Wiring) error {
 				x.PageBase = nil // no parent's private link, no fee page link
 			case *orders.Kit:
 				x.PageBase = nil // no order page link
+			}
+		}
+	}
+	if w.Client != nil && w.Client.Config.Decision != nil {
+		if dec := understanding.NewSystemOne(w.Client.Config.Decision); dec != nil {
+			k.Decision = dec
+			if w.Client.Config.Decision.Threshold != nil && *w.Client.Config.Decision.Threshold > 0 {
+				k.DecisionThreshold = *w.Client.Config.Decision.Threshold
 			}
 		}
 	}

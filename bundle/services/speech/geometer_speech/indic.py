@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 
@@ -21,6 +22,7 @@ from .config import INDIC_LANGUAGES
 from .engines import Heard
 from .errors import SpeechError
 from .features import log_mel
+from .wfst_bias import HotwordWFST, ctc_prefix_beam_search, sanitize_phrases
 
 MODEL_DIR = "indic-conformer"
 
@@ -70,8 +72,12 @@ class IndicConformer:
         # Make them true log-probabilities over the whole vocabulary whatever the graph ended with (a no-op if it already ends in log-softmax)
         return _log_softmax(logp)
 
-    def _decode(self, logp: np.ndarray, language: str) -> tuple[str, float | None, float]:
-        """Decode under one language's mask. Returns (text, confidence, language_score)."""
+    def _decode(self, logp: np.ndarray, language: str, phrases: Sequence[str] | None = None) -> tuple[str, float | None, float]:
+        """Decode under one language's mask. Returns (text, confidence, language_score).
+
+        When `phrases` is non-empty, runs CTC prefix beam search (B=4) composed with a `HotwordWFST`
+        prefix-trie; when omitted/empty, preserves the exact greedy CTC decode path.
+        """
         idx = self._masks[language]
         if logp.shape[1] <= int(idx.max()):
             # some exports put time last; the vocabulary axis is the one the mask indexes
@@ -85,6 +91,14 @@ class IndicConformer:
         score = float((m[:, 0] + np.log(np.exp(sub - m).sum(axis=1))).mean())
         # decode and confidence on probabilities renormalised inside the language, so "how sure" is measured among this language's pieces
         sub = _log_softmax(sub)
+        clean_phrases = sanitize_phrases(phrases) if phrases else []
+        if clean_phrases:
+            wfst = HotwordWFST(clean_phrases, vocab=pieces)
+            text, total_score = ctc_prefix_beam_search(sub, pieces, blank_id=blank, beam_width=4, wfst=wfst)
+            if not text:
+                return "", None, score
+            conf = math.exp(min(0.0, total_score / max(len(sub), 1)))
+            return text, min(max(conf, 0.0), 1.0), score
         best = sub.argmax(axis=1)
         top = sub.max(axis=1)
         out: list[str] = []
@@ -101,17 +115,17 @@ class IndicConformer:
         conf = float(np.mean(probs)) if probs else None
         return text, (min(max(conf, 0.0), 1.0) if conf is not None else None), score
 
-    def transcribe(self, samples: np.ndarray, language: str | None) -> Heard:
+    def transcribe(self, samples: np.ndarray, language: str | None, phrases: Sequence[str] | None = None) -> Heard:
         if language is not None and language not in self.languages:
             raise SpeechError(400, f"The Indic model does not hear '{language}'. Use hi, ml or kn.")
         logp = self._log_probs(samples)
         if language is not None:
-            text, conf, _ = self._decode(logp, language)
+            text, conf, _ = self._decode(logp, language, phrases=phrases)
             return Heard(text, language, conf)
         # no hint: decode under each language (the heavy encoder ran once) and keep the one whose pieces hold the most mass
         best: tuple[float, Heard] | None = None
         for lang in self.languages:
-            text, conf, score = self._decode(logp, lang)
+            text, conf, score = self._decode(logp, lang, phrases=phrases)
             if best is None or score > best[0]:
                 best = (score, Heard(text, lang, conf))
         assert best is not None

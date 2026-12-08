@@ -6,8 +6,8 @@ notes, for no feature it needs; the multipart part is 60 lines (multipart.py). T
 the tests cover.
 
 Routes (the contract is written in modules/voice/geometer.ts of the voice-notes branch; the speech Guard lists exactly these):
-  POST /v1/transcribe   multipart/form-data, part `file` = the voice note, optional part `language`  -> JSON {text, language, seconds, model, confidence?}
-  POST /stt             the same, and also accepts the raw audio as the body (Content-Type audio/*) with ?language=hi
+  POST /v1/transcribe   multipart/form-data, part `file` = the voice note, optional part `language`, optional part `phrases` (JSON array or newline-separated hotwords) -> JSON {text, language, seconds, model, confidence?}
+  POST /stt             the same, and also accepts the raw audio as the body (Content-Type audio/*) with ?language=hi and optional ?phrases=... or X-Phrases header
   POST /v1/speak        answered 501: this service listens only; replies go out as text (owner's decision, 12 Nov 2026)
   GET  /healthz         200 when at least one model is loaded, else 503; says which are
 """
@@ -24,6 +24,7 @@ from . import multipart
 from .config import Settings
 from .errors import SpeechError
 from .service import SpeechService
+from .wfst_bias import parse_phrases_field, sanitize_phrases
 
 log = logging.getLogger("geometer-speech")
 
@@ -163,6 +164,12 @@ def make_handler(service: SpeechService):
             ctype = self.headers.get("Content-Type", "")
             query = parse_qs(url.query)
             hint = (query.get("language") or [None])[0] or self.headers.get("X-Language")
+            phrases: list[str] = []
+            q_phrases = query.get("phrases")
+            if q_phrases:
+                phrases = sanitize_phrases(q_phrases) if len(q_phrases) > 1 else parse_phrases_field(q_phrases[0], allow_comma=True)
+            elif self.headers.get("X-Phrases"):
+                phrases = parse_phrases_field(self.headers.get("X-Phrases"), allow_comma=True)
             if ctype.lower().startswith("multipart/form-data"):
                 parts = {p.name: p for p in multipart.parse(body, multipart.boundary_of(ctype))}
                 if "file" not in parts:
@@ -170,11 +177,13 @@ def make_handler(service: SpeechService):
                 audio = parts["file"].data
                 if "language" in parts:
                     hint = parts["language"].data.decode("utf-8", "replace").strip() or hint
+                if "phrases" in parts:
+                    phrases = parse_phrases_field(parts["phrases"].data)
             elif ctype.lower().startswith(("audio/", "application/octet-stream", "video/")):
                 audio = body
             else:
                 raise SpeechError(415, "Send the voice note as a form part named 'file', or as the raw audio.")
-            result = service.transcribe(audio, hint)
+            result = service.transcribe(audio, hint, phrases=phrases) if phrases else service.transcribe(audio, hint)
             self._send(200, result.as_json())
 
     return Handler

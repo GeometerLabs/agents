@@ -4,12 +4,11 @@
 //
 // What it is NOT: it never ranks, never answers from its own knowledge, never talks to a shop and never sees a shop's conversation. A MODEL'S ANSWER IS UNTRUSTED INPUT: it is decoded to
 // `any` and checked by hand (readTypedSearch): exactly seven keys, every value of its exact type and size; anything that does not fit is dropped whole and the buyer's words are searched
-// as typed, with ONE plain notice. The steps, cheapest first: 1. patterns read "within 10 km", "under 5000", "near me" (no model); 2. the language model, through the model Guard (its
-// address; no key lives here, the directory's own credential is its bearer), only with a budget, a daily cap and the one buyer's own cap in hand.
+// as typed, with ONE plain notice. The steps, cheapest first: 0. patterns read "within 10 km", "under 5000", "near me" (no model) plus an in-memory FST over indexed towns; 1. optional
+// System One decision model (Laya/Jev) resolving category + place when calibrated probability >= threshold; 2. the language model, through the model Guard (its address; no key lives here,
+// the directory's own credential is its bearer), only with a budget, a daily cap and the one buyer's own cap in hand.
 //
-// NOT PORTED (Deferred.md): the decision model ("System One", which the deployer never configures: directoryConfig writes no `systemOne`) and the hook that lets a model write the line over
-// the results (`writeLine`, which the service never wires, with the talk-check that would guard it). The line is the template. Only the "openai" model wire is spoken here, as in the shop
-// runtime; the TypeScript also speaks "anthropic".
+// When AssistantConfig.Decision is nil (default), Step 1 is off and behaviour is unchanged. The line over results is always the fixed template. Only the "openai" model wire is spoken here.
 package directory
 
 import (
@@ -233,6 +232,10 @@ type AssistantConfig struct {
 	Client         *http.Client
 	Now            func() int64
 	Log            func(string)
+	// Decision is an optional Step-1 System One decision model (nil = disabled, preserving legacy Step-2 behaviour).
+	Decision *understanding.SystemOne
+	// Threshold is the calibrated probability threshold for Step 1 (default understanding.DefaultThreshold = 0.75).
+	Threshold float64
 }
 
 // Assistant is the buyer's assistant.
@@ -319,7 +322,164 @@ func (a *Assistant) allowed() string {
 	return budget.Gate(&a.ai, a.cfg.Budget, "buyer", a.clock, a.cfg.Now(), "")
 }
 
-// Understand reads a question: patterns, then the model (when the caps allow), else nothing (the words are searched as typed).
+// ---- step 1: optional System One decision model + indexed-town FST ----
+
+var directoryCategoryCriteria = [][2]string{
+	{"pets", "pets, animals, kittens, puppies, birds, aquarium fish, pet food"},
+	{"food", "food, bakery, sweets, snacks, meals, groceries, vegetables, spices"},
+	{"clothes", "clothes, garments, sarees, shirts, tailoring, footwear"},
+	{"home", "home goods, furniture, utensils, kitchenware, hardware, decor"},
+	{"electronics", "electronics, phones, laptops, appliances, electricals"},
+	{"vehicles_and_cycles", "vehicles, bicycles, scooters, motorbikes, cars, spare parts"},
+	{"services", "services, salon, haircut, plumbing, tuition, repairs, bookings"},
+	{"other", "other local goods not in the categories above"},
+	{"any", "no specific category, general search, or unclear"},
+}
+
+var directoryPlaceCriteria = [][2]string{
+	{"town", "the buyer names a specific town, city, or locality"},
+	{"near_me", "the buyer asks for shops near them or nearby"},
+	{"none", "no place or location is mentioned"},
+}
+
+func directoryStep1Questions() map[string]understanding.ChoiceQuestion {
+	const prefix = "A buyer typed a search query for local shops in English, Hindi, Malayalam, or Kannada (in native script or Latin letters). "
+	return map[string]understanding.ChoiceQuestion{
+		"category": {
+			Instructions: prefix + "Which listing category fits the query best? Pick any if unclear.",
+			Criteria:     directoryCategoryCriteria,
+		},
+		"place": {
+			Instructions: prefix + "What kind of place or location did the buyer ask for?",
+			Criteria:     directoryPlaceCriteria,
+		},
+	}
+}
+
+// matchIndexedTown scans text against an in-memory FST over the directory's indexed towns,
+// resolving exact and unambiguous Levenshtein-1 typos (e.g. "thrissr" -> "Thrissur").
+func matchIndexedTown(text string, towns []string) (town string, matchedTokens map[int]bool, ok bool) {
+	if len(towns) == 0 || text == "" {
+		return "", nil, false
+	}
+	entries := make([]language.FSTEntry, 0, len(towns))
+	for _, t := range towns {
+		if trimmed := language.TrimJS(t); trimmed != "" {
+			entries = append(entries, language.FSTEntry{Alias: trimmed, ID: trimmed})
+		}
+	}
+	if len(entries) == 0 {
+		return "", nil, false
+	}
+	fst := language.NewAliasFST(entries, 0)
+	hits := fst.Scan(text)
+	if len(hits) == 0 {
+		return "", nil, false
+	}
+	canonical := hits[0].ID
+	tokens := map[int]bool{}
+	for _, h := range hits {
+		if h.ID != canonical {
+			return "", nil, false // two distinct towns named: let Step 2 disambiguate
+		}
+		for i := h.StartToken; i < h.EndToken; i++ {
+			tokens[i] = true
+		}
+	}
+	return canonical, tokens, true
+}
+
+// step1Words extracts validated search words from user, omitting filler words and any matched town tokens.
+func step1Words(user string, skipTokens map[int]bool) []string {
+	raw := language.TokeniseAlias(user)
+	out := make([]string, 0, len(raw))
+	for i, w := range raw {
+		if skipTokens[i] || filler[w] {
+			continue
+		}
+		if language.UTF16Len(w) > maxWord || !wordOK.MatchString(w) {
+			continue
+		}
+		out = append(out, w)
+		if len(out) == maxWords {
+			break
+		}
+	}
+	return out
+}
+
+// tryStep1 attempts Step-1 System One + indexed-town FST resolution. Returns nil when unsure or
+// when an unindexed town requires Step-2 language-model extraction.
+func (a *Assistant) tryStep1(ctx context.Context, user string, rules Rules, towns []string, near func(Place2) Place2) *TypedSearch {
+	if a.cfg.Decision == nil {
+		return nil
+	}
+	dec, why := a.cfg.Decision.DecideContext(ctx, user, directoryStep1Questions())
+	if why != "" {
+		return nil
+	}
+	threshold := a.cfg.Threshold
+	if threshold <= 0 {
+		threshold = understanding.DefaultThreshold
+	}
+	catAns, okC := dec.Answers["category"]
+	placeAns, okP := dec.Answers["place"]
+	if !okC || !okP {
+		return nil
+	}
+	if understanding.ChosenProbability(catAns) < threshold {
+		return nil
+	}
+	if !rules.NearMe && understanding.ChosenProbability(placeAns) < threshold {
+		return nil
+	}
+	if !(catAns.Choice == "any" || isCategory(catAns.Choice)) {
+		return nil
+	}
+
+	var place Place2
+	var skipTokens map[int]bool
+	switch {
+	case rules.NearMe:
+		place = Place2{Kind: "near_me"}
+	case placeAns.Choice == "town":
+		town, matched, ok := matchIndexedTown(user, towns)
+		if !ok || language.UTF16Len(town) > maxTown || !townOK.MatchString(town) {
+			return nil // town not in indexed FST or ambiguous: escalate to Step 2
+		}
+		place = Place2{Kind: "town", Town: town}
+		skipTokens = matched
+	case placeAns.Choice == "near_me":
+		place = Place2{Kind: "near_me"}
+	case placeAns.Choice == "none":
+		place = near(Place2{Kind: "none"})
+	default:
+		return nil
+	}
+
+	words := step1Words(user, skipTokens)
+	if len(words) == 0 && catAns.Choice == "any" {
+		return nil
+	}
+	wordsEn := []string{}
+	if language.LanguageOfScript(user) == "en" {
+		wordsEn = append([]string(nil), words...)
+	}
+
+	typed := &TypedSearch{
+		Words:    words,
+		WordsEn:  wordsEn,
+		Place:    place,
+		RadiusKm: rules.RadiusKm,
+		MaxPrice: rules.MaxPrice,
+	}
+	if catAns.Choice != "any" {
+		typed.Category = catAns.Choice
+	}
+	return typed
+}
+
+// Understand reads a question: patterns, optional Step-1 System One + town FST, then Step-2 model (when caps allow), else plain search.
 func (a *Assistant) Understand(ctx context.Context, in AskInput) Understood {
 	a.mu.Lock()
 	a.asked++
@@ -338,12 +498,18 @@ func (a *Assistant) Understand(ctx context.Context, in AskInput) Understood {
 		}
 		return p
 	}
-	if why := a.allowed(); why != "" {
-		return a.fall(why)
-	}
 	user := language.TrimJS(stripMarks(rules.Rest))
 	if user == "" {
 		user = clean
+	}
+	if typed := a.tryStep1(ctx, user, rules, in.Towns, near); typed != nil {
+		a.mu.Lock()
+		a.how["decision"]++
+		a.mu.Unlock()
+		return Understood{How: "decision", Typed: typed}
+	}
+	if why := a.allowed(); why != "" {
+		return a.fall(why)
 	}
 	p := loadPack()
 	got := a.model.AskContext(ctx, understanding.Call{System: p.Assistant.System, User: "<question>" + user + "</question>", Schema: p.Assistant.Schema, Name: p.Assistant.Name})

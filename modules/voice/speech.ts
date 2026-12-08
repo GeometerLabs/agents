@@ -19,13 +19,47 @@ export interface Transcript {
 }
 
 
+/** Maximum number of shop hotword phrases sent for contextual speech biasing (item A4). */
+export const MAX_PHRASES = 64;
+/** Maximum Unicode codepoint length of each hotword phrase (item A4). */
+export const MAX_PHRASE_CHARS = 40;
+
+/**
+ * Sanitize optional shop hotwords (services, items, town; never customer PII): strip control chars/newlines,
+ * collapse whitespace, cap each phrase at `maxChars` codepoints, deduplicate case-insensitively, and cap count at `maxPhrases`.
+ */
+export function sanitizePhrases(raw?: readonly string[], maxPhrases: number = MAX_PHRASES, maxChars: number = MAX_PHRASE_CHARS): string[] {
+  if (!raw || maxPhrases <= 0 || maxChars <= 0) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const stripped = item.replace(/[\r\n\t]+/gu, " ").replace(/\p{Cc}+/gu, "").replace(/\s+/gu, " ").trim();
+    if (!stripped) continue;
+    const chars = Array.from(stripped);
+    const bounded = (chars.length > maxChars ? chars.slice(0, maxChars).join("") : stripped).trim();
+    if (!bounded) continue;
+    const key = bounded.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(bounded);
+    if (out.length >= maxPhrases) break;
+  }
+  return out;
+}
+
+export interface TranscribeOptions {
+  /** Optional bounded shop hotwords (services, items, town; no customer PII) for WFST/prompt contextual biasing. */
+  phrases?: readonly string[];
+}
+
 export interface SpeechProvider {
   /** The provider's short name as the record and the cost meter write it: "sarvam". */
   name: string;
   /** The models the adapter is pinned to, as the record writes them. */
   sttModel: string;
   /** Throws on any failure; the service turns every failure into "ask the customer to type". */
-  transcribe(audio: Audio, shopLanguages: readonly Language[]): Promise<Transcript>;
+  transcribe(audio: Audio, shopLanguages: readonly Language[], options?: TranscribeOptions): Promise<Transcript>;
 }
 
 /** The provider's price per minute listened, in rupees, as the BUILDER reads it off their invoice or the provider's page (runtime.json speech.rate). Never written in code. Zero for Geometer's own service. */

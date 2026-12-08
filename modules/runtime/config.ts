@@ -108,6 +108,10 @@ export interface ParserConfig {
    * self-hosted call is counted with no price (unknown, never 0).
    */
   rate?: BuilderRate;
+  /** Optional: set false to suppress reasoning/<think> tokens and tighten max_tokens on structured intent reading. */
+  thinking?: boolean;
+  /** Optional: emit a compiled GBNF grammar for local llama.cpp servers. */
+  useGrammar?: boolean;
 }
 
 /** Step 1: a System One decision model. Laya runs on the shop's own server (a local address, no key); Jev is hosted (an address, and a key in the named environment variable). */
@@ -227,7 +231,9 @@ function readParser(raw: unknown, folder: string, errors: string[]): ParserConfi
   const before = errors.length;
   const keyLike = Object.keys(raw).filter((k) => /^(api[_-]?key|key|access[_-]?token|auth[_-]?token|token|client[_-]?secret|secret|password|passwd|authorization|bearer)$/iu.test(k)); // whole names: maxTokens is no key
   for (const k of keyLike) errors.push(`parser.${k} is not allowed. ${NO_KEY}`);
-  unknownKeys(Object.fromEntries(Object.entries(raw).filter(([k]) => !keyLike.includes(k))), ["wire", "baseUrl", "model", "timeoutMs", "agentTokenFile", "provider", "keyEnv", "rate"], "parser", errors);
+  unknownKeys(Object.fromEntries(Object.entries(raw).filter(([k]) => !keyLike.includes(k))), ["wire", "baseUrl", "model", "timeoutMs", "agentTokenFile", "provider", "keyEnv", "rate", "thinking", "useGrammar"], "parser", errors);
+  if (raw.thinking !== undefined && typeof raw.thinking !== "boolean") errors.push("parser.thinking must be true or false.");
+  if (raw.useGrammar !== undefined && typeof raw.useGrammar !== "boolean") errors.push("parser.useGrammar must be true or false.");
   if (raw.agentTokenFile !== undefined && !isText(raw.agentTokenFile)) errors.push("parser.agentTokenFile must be the path of a file that holds this agent's credential for the model's Guard.");
   if (raw.wire !== "openai" && raw.wire !== "anthropic") errors.push('parser.wire must be "openai" (OpenAI-compatible chat completions, which Gemini, Groq and Sarvam also speak) or "anthropic" (the Anthropic Messages API).');
   let url: URL | undefined;
@@ -243,7 +249,7 @@ function readParser(raw: unknown, folder: string, errors: string[]): ParserConfi
   const rate = raw.rate !== undefined ? readBuilderRate(raw.rate, raw.provider, errors) : undefined;
   if (errors.length > before) return undefined;
   const agentTokenFile = isText(raw.agentTokenFile) ? (isAbsolute(raw.agentTokenFile) ? raw.agentTokenFile : resolve(folder, raw.agentTokenFile)) : undefined;
-  return { wire: raw.wire as ParserConfig["wire"], baseUrl: raw.baseUrl as string, model: raw.model as string, ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs as number } : {}), ...(agentTokenFile ? { agentTokenFile } : {}), ...(raw.provider !== undefined ? { provider: raw.provider as string } : {}), ...(raw.keyEnv !== undefined ? { keyEnv: raw.keyEnv as string } : {}), ...(rate ? { rate } : {}) };
+  return { wire: raw.wire as ParserConfig["wire"], baseUrl: raw.baseUrl as string, model: raw.model as string, ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs as number } : {}), ...(agentTokenFile ? { agentTokenFile } : {}), ...(raw.provider !== undefined ? { provider: raw.provider as string } : {}), ...(raw.keyEnv !== undefined ? { keyEnv: raw.keyEnv as string } : {}), ...(rate ? { rate } : {}), ...(raw.thinking !== undefined ? { thinking: raw.thinking as boolean } : {}), ...(raw.useGrammar !== undefined ? { useGrammar: raw.useGrammar as boolean } : {}) };
 }
 
 /** `talk`: read exactly as `parser` is (the same keys, the same refusals), with the refusals naming "talk". */

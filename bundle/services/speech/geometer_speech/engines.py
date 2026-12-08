@@ -6,7 +6,7 @@ Nothing here imports a model library, so the tests and the bake-off's helpers lo
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Sequence
 
 import numpy as np
 
@@ -27,8 +27,8 @@ class Transcriber(Protocol):
     #: Languages this engine can be asked for.
     languages: tuple[str, ...]
 
-    def transcribe(self, samples: np.ndarray, language: str | None) -> Heard:
-        """`language` None means "you choose among your languages" (the Indic engine scores each)."""
+    def transcribe(self, samples: np.ndarray, language: str | None, phrases: Sequence[str] | None = None) -> Heard:
+        """`language` None means "you choose among your languages" (the Indic engine scores each); `phrases` are optional shop hotwords."""
         ...
 
 
