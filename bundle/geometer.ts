@@ -111,6 +111,7 @@
 //                                sent and sends nothing. 4. Try one first: add --submit --only <name> --languages en, then --status. 5. Then --submit for all; a template already pending or
 //                                approved is skipped, so running it again is safe (Meta takes 100 an hour: run it again later for the rest). 6. --status lists each one's state, with the
 //                                provider's reason for a rejected one; approval takes up to a day. A rejected one is left alone and flagged. Not tried against the real services.
+//   connect <claude|cursor|vscode|print> [--shop S] [--name N] [--config F] [--dry-run]   write/merge least-privilege MCP config for Claude Desktop, Cursor, VS Code, or print JSON (with .bak backup, never exposing admin/provider secrets)
 //   backup now | drill           the nightly snapshot and the weekly restore drill, once
 //
 // The deployer is the only process with the Docker socket. The panel never gets it.
@@ -137,6 +138,7 @@ import { MANAGE_SUBCOMMANDS, manageCommand } from "./agent/manage-cli.ts";
 import { recordAgent } from "./agent/records.ts";
 import { exportCommand } from "./export/cli.ts";
 import { homeCommand } from "./home-cli.ts";
+import { connectCommand } from "./connect.ts";
 import { budgetCommand } from "./budget-cli.ts";
 import { ownerCommand } from "./owner-cli.ts";
 import { whatsappTemplatesCommand } from "./whatsapp-templates-cli.ts";
@@ -206,9 +208,10 @@ export async function main(argv: string[], overrides: Partial<Context> = {}): Pr
       guard: { type: "string" }, "overlap-minutes": { type: "string" }, force: { type: "boolean" },
       // update / rollback
       to: { type: "string" }, shops: { type: "string" }, "dry-run": { type: "boolean" },
-      // home install / pack, init
+      // home install / pack, init, connect
       languages: { type: "string" }, only: { type: "string" }, submit: { type: "boolean" }, status: { type: "boolean" },
       sha256: { type: "string" }, commit: { type: "string" }, demo: { type: "string" }, "pages-domain": { type: "string" }, "pages-extra": { type: "string" },
+      name: { type: "string" }, config: { type: "string" }, node: { type: "string" },
     },
   }) as { values: Record<string, string | boolean | undefined>; positionals: string[] };
   const str = (k: string) => (typeof values[k] === "string" ? values[k] as string : undefined);
@@ -234,6 +237,21 @@ export async function main(argv: string[], overrides: Partial<Context> = {}): Pr
     // packing a built Streetlist site happens on the owner's machine, with no server folder
     if (command === "home" && positionals[0] === "pack") return await homeCommand("", positionals[0], positionals.slice(1), { ...(str("out") ? { out: str("out")! } : {}), ...(str("sha256") ? { sha256: str("sha256")! } : {}), ...(str("commit") ? { commit: str("commit")! } : {}), ...(str("demo") ? { demo: str("demo")! } : {}) }, { log: (l) => console.log(l) });
     const dir = serverDir({ server: str("server") });
+    if (command === "connect") {
+      connectCommand({
+        target: positionals[0],
+        appDir: APP_DIR,
+        serverDir: dir,
+        ...(str("shop") ? { shop: str("shop")! } : {}),
+        ...(str("name") ? { entryName: str("name")! } : {}),
+        ...(str("config") ? { configPath: str("config")! } : {}),
+        ...(str("node") ? { nodePath: str("node")! } : {}),
+        dryRun: values["dry-run"] === true,
+        log: overrides.log ?? ((l) => console.log(l)),
+      });
+      return 0;
+    }
+
     if (command === "model-key") {
       const server = loadServer(dir);
       if (!modelChosen(server)) throw new Error(NO_MODEL); // the key's file name depends on the wire, so the model comes first

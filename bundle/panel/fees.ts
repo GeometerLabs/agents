@@ -19,7 +19,7 @@ import { creditWords } from "./words-credit.ts";
 import { CREDIT_DEFAULT_EVERY_DAYS, CREDIT_DEFAULT_MAX_INR, CREDIT_PEOPLE_MAX } from "../../templates/education/fees/src/credit/settings.ts";
 
 /** A phone form with room for this many batches and students. A centre with more is set up by a builder, who can write the file. */
-export const MAX_BATCHES = 6;
+export const MAX_BATCHES = 16;
 export const MAX_STUDENTS = 300;
 
 /** What the Fees form shows and sends back. Every value is text, as typed. */

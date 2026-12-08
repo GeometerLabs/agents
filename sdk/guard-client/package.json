@@ -1,0 +1,15 @@
+{
+  "name": "@geometer/guard-client",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Zero-dependency TypeScript/ESM client for BYO agents calling geo-guard: credentials.env auto-reload, 202 approval polling, and fail-closed 403/504 errors.",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

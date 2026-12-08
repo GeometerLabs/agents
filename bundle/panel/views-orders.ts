@@ -24,7 +24,12 @@ const area = (id: string, label: string, value: string, rows: number, help?: str
 export function ordersBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | string, next: Raw, h: Helpers): Raw {
   const b = c.w.setup.orders.business;
   const f = ordersOf(d);
-  return html`<form method="post" action="${action}">${h.csrf}
+  return html`<details class="mt"><summary>Quick Import: paste a menu or price list (review before saving)</summary>
+  <form method="post" action="/setup/${d.id}/import" autocomplete="off">${h.csrf}
+    <label class="field"><span>Paste one item per line (e.g. Veg Thali - 120 - 20 or Curd, 20, 30)</span><textarea name="importText" rows="5" spellcheck="false" placeholder="Veg Thali - 120 - 20&#10;Chicken Meal, 160, 12"></textarea></label>
+    <button class="btn" type="submit">Prefill menu for review</button>
+  </form></details>
+<form method="post" action="${action}">${h.csrf}
   ${h.text(b.name, "name", d.form.name, { max: 80 })}
   ${h.text(b.address, "address", f.address, { max: 120 })}
   ${area("menu", b.menu, f.menu, 8, b.menuHelp)}
@@ -50,6 +55,14 @@ export function ordersRulesBody(c: Ctx, d: Draft, action: string, back: Raw | st
   ${h.text(r.refund, "refund", f.refund, { mode: "numeric", max: 9, help: r.refundHelp })}
   ${h.text(r.approveOver, "approveOver", f.approveOver, { mode: "numeric", max: 9, help: r.approveHelp })}
   ${discountBoxes(c.w, d.discounts, menuItems(f.menu), h.text)}
+  <details ${f.plansText ? raw("open") : ""}><summary>Monthly plans (optional — e.g. tiffin subscriptions)</summary>
+    ${area("plansText", "Plans (one per line: Name, Slot, Weekdays, Monthly Price)", f.plansText ?? "", 4, "Example: Weekday Lunch, lunch, Mon-Fri, 2400")}
+    <div class="row">${h.text("Plan cut-off days before", "plansCutoffDays", f.plansCutoffDays ?? "", { mode: "numeric", max: 2 })}${h.text("Plan cut-off time", "plansCutoffTime", f.plansCutoffTime ?? "", { max: 5 })}</div>
+    <label class="field"><span>Skipped-meal credits</span><select name="plansCredits">
+      <option value="carry" ${(f.plansCredits ?? "carry") === "carry" ? raw("selected") : ""}>Carry forward</option>
+      <option value="expire" ${f.plansCredits === "expire" ? raw("selected") : ""}>Expire at month end</option>
+    </select></label>
+  </details>
   ${lines.length > 0 ? html`<h2>${c.w.setup.depositStep.whatThisMeans}</h2><ul class="plain">${lines.map((t) => html`<li><span class="mark">✓</span><span>${t}</span></li>`)}</ul>` : ""}
   ${back}${next}</form>`;
 }

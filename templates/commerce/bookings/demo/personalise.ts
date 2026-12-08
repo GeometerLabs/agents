@@ -6,10 +6,10 @@ import { LANGUAGES } from "../../../../modules/language/languages.ts";
 import type { Service, Settings, SettingsResult } from "../src/settings.ts";
 import type { Language } from "../../../../modules/language/languages.ts";
 
-export const MAX_SERVICES = 4;
+export const MAX_SERVICES = 12;
 const MAX_TEXT = 80;
 
-export interface ServiceRow { id: string; name: string; also: string; price: string; minutes: string }
+export interface ServiceRow { id: string; name: string; also: string; price: string; minutes: string; resource?: string }
 /** What the form shows and sends back. Every value is text, as typed. */
 export interface ShopForm {
   name: string;
@@ -21,6 +21,10 @@ export interface ShopForm {
   days: boolean[]; // Sunday first
   /** 17 Nov: how many bookings may run at the same time on the shop's shared pool (two chairs: "2"). Left out or empty: one, as before. */
   capacity?: string;
+  /** Optional structured rental / slot options: slotMinutes, bufferMinutes, and extra named resource pools ("tractor = 2"). Empty keeps the base/saved values. */
+  slotMinutes?: string;
+  bufferMinutes?: string;
+  resourcesText?: string;
 }
 
 /** Every customer language the demo can use (read from LANGUAGES, so new language packs appear on their own). */
@@ -75,10 +79,17 @@ function openingOf(settings: Settings): { opens: string; closes: string; days: b
 export function formFromSettings(settings: Settings): ShopForm {
   const language = settings.owner.language;
   const services: ServiceRow[] = settings.services.slice(0, MAX_SERVICES).map((s) => ({
-    id: s.id, ...rowNames(s, language), price: String(s.priceInr), minutes: String(s.durationMinutes),
+    id: s.id, ...rowNames(s, language), price: String(s.priceInr), minutes: String(s.durationMinutes), ...(s.resource ? { resource: s.resource } : {}),
   }));
   while (services.length < MAX_SERVICES) services.push({ id: "", name: "", also: "", price: "", minutes: "30" });
-  return { name: settings.name, language, services, deposit: String(settings.deposit.amountInr), ...openingOf(settings), capacity: String(unitsFor(settings, undefined)) };
+  const extraResources = Object.entries(settings.resources ?? {})
+    .filter(([k]) => k !== SHARED_RESOURCE)
+    .map(([k, v]) => `${k} = ${v}`)
+    .join("\n");
+  return {
+    name: settings.name, language, services, deposit: String(settings.deposit.amountInr), ...openingOf(settings), capacity: String(unitsFor(settings, undefined)),
+    ...(extraResources ? { resourcesText: extraResources } : {}),
+  };
 }
 
 // ---- the settings, from the form ----------------------------------------------------------------------------------
@@ -116,9 +127,10 @@ export function settingsFromForm(input: unknown, base: Settings): SettingsResult
     let key = same ? id : slug(name) || `service-${i + 1}`;
     while (taken.has(key)) key = `${key}-${i + 1}`;
     taken.add(key);
-    // a service that stays keeps the machine or chair it uses (its "resource"); the form does not change it
-    const resource = old?.resource;
-    return [{ id: key, names, priceInr: whole(price), durationMinutes: whole(text(r.minutes, 6) || "30"), ...(resource !== undefined && same ? { resource } : {}) }];
+    // a service that stays keeps the machine or chair it uses (its "resource"); the form may also set one explicitly for rental pools
+    const typedResource = text(r.resource, 40).toLowerCase();
+    const resource = typedResource !== "" ? typedResource : (same ? old?.resource : undefined);
+    return [{ id: key, names, priceInr: whole(price), durationMinutes: whole(text(r.minutes, 6) || "30"), ...(resource !== undefined ? { resource } : {}) }];
   });
 
   const open = text(form.opens, 5);
@@ -131,8 +143,24 @@ export function settingsFromForm(input: unknown, base: Settings): SettingsResult
 
   const capacityText = text(form.capacity, 2);
   const capacity = capacityText === "" ? unitsFor(current, undefined) : whole(capacityText);
-  const others = Object.entries(current.resources ?? {}).filter(([id]) => id !== SHARED_RESOURCE);
+  const parsedResources: [string, number | string][] = [];
+  if (typeof form.resourcesText === "string" && form.resourcesText.trim() !== "") {
+    for (const rawLine of form.resourcesText.split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const m = /^([a-z0-9_-]{1,40})\s*(?:=|:|,|\s)\s*(\d{1,3})$/iu.exec(line);
+      if (m) parsedResources.push([m[1].toLowerCase(), Number(m[2])]);
+    }
+  }
+  const others = parsedResources.length > 0
+    ? parsedResources.filter(([id]) => id !== SHARED_RESOURCE)
+    : Object.entries(current.resources ?? {}).filter(([id]) => id !== SHARED_RESOURCE);
   const resources = capacity === 1 && others.length === 0 ? undefined : { [SHARED_RESOURCE]: capacity, ...Object.fromEntries(others) };
+
+  const slotText = text(form.slotMinutes, 4);
+  const bufferText = text(form.bufferMinutes, 4);
+  const slotMinutes = slotText !== "" ? whole(slotText) : current.slotMinutes;
+  const bufferMinutes = bufferText !== "" ? whole(bufferText) : current.bufferMinutes;
 
   const deposit = text(form.deposit, 12);
   const depositValue = whole(deposit);
@@ -142,9 +170,9 @@ export function settingsFromForm(input: unknown, base: Settings): SettingsResult
     languages: current.languages,
     services,
     openingHours,
-    slotMinutes: current.slotMinutes,
-    bufferMinutes: current.bufferMinutes,
-    // the shared pool's units come from the form; any other resource (a tractor, a pump set) stays as the file has it. One unit and nothing else listed leaves the key out, as before.
+    slotMinutes,
+    bufferMinutes,
+    // the shared pool's units come from the form; any other resource (a tractor, a pump set) stays as the file has it or comes from resourcesText. One unit and nothing else listed leaves the key out, as before.
     ...(resources ? { resources } : {}),
     deposit: { amountInr: depositValue, holdMinutes: current.deposit.holdMinutes },
     // The refund limit is never below the deposit, so a second payment is handed back at once and only late cancellations ask the owner.

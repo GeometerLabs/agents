@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LANGUAGES } from "../../../modules/language/languages.ts";
 import type { Language } from "../../../modules/language/languages.ts";
+import { MAX_SERVICES } from "../../../templates/commerce/bookings/demo/personalise.ts";
 import { validateSettings as validateBookings } from "../../../templates/commerce/bookings/src/settings.ts";
 import { validateSettings as validateFees } from "../../../templates/education/fees/src/settings.ts";
 import { validateSettings as validateOrders } from "../../../templates/commerce/orders/src/settings.ts";
@@ -149,7 +150,7 @@ test("every value of a preset stays editable: it is text in the form's own boxes
   applyPreset(d, salon, "hi");
   assert.equal(d.form.services[0].name, "हेयरकट");
   assert.equal(typeof d.form.services[0].price, "string");
-  assert.equal(d.form.services.length, 4);
+  assert.equal(d.form.services.length, MAX_SERVICES);
   assert.deepEqual(d.trade, { preset: "salon" });
   assert.deepEqual(d.suggestCharacter, { personality: "cheerful", paint: "pink" });
   const c = newCharacterDraft("shop", d.suggestCharacter);

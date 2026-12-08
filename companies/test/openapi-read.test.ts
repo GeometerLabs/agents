@@ -95,11 +95,15 @@ test("a body that is not JSON is said so; a body field with a path parameter's n
   assert.match(put.notes[0]!, /same name/u);
 });
 
-test("a file that is not an OpenAPI 3 JSON document is refused in plain words", () => {
-  assert.throws(() => parseOpenApi("openapi: 3.0.0\ninfo:\n  title: x\n"), (e: Error) => e instanceof UnreadableFile && /YAML/u.test(e.message) && /JSON only/u.test(e.message));
+test("a file that is not an OpenAPI 3 JSON/YAML document is refused in plain words, and valid OpenAPI 3 YAML is read natively", () => {
+  assert.throws(() => parseOpenApi("openapi: 3.0.0\ninfo:\n  title: x\n"), (e: Error) => e instanceof UnreadableFile && /no "paths"/u.test(e.message));
+  const yamlDoc = parseOpenApi("openapi: 3.0.3\ninfo:\n  title: YAML API\n  version: '1.0'\npaths:\n  /v1/refunds:\n    post:\n      operationId: createRefund\n      requestBody:\n        content:\n          application/json:\n            schema:\n              type: object\n              properties:\n                amount:\n                  type: integer\n");
+  const r = readOpenApi(yamlDoc);
+  assert.equal(r.operations.length, 1);
+  assert.equal(r.operations[0]!.operation, "create_refund");
   assert.throws(() => parseOpenApi("{\"swagger\":\"2.0\",\"paths\":{}}"), /Swagger 2\.0/u);
   assert.throws(() => parseOpenApi("{\"openapi\":\"4.0.0\",\"paths\":{}}"), /Not an OpenAPI 3\.x/u);
   assert.throws(() => parseOpenApi("{\"openapi\":\"3.0.0\"}"), /no "paths"/u);
-  assert.throws(() => parseOpenApi("<html>"), /not JSON/u);
+  assert.throws(() => parseOpenApi("<html>"), /not JSON or YAML/u);
   assert.throws(() => parseOpenApi("[]"), /not an object/u);
 });

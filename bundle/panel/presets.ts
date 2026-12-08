@@ -18,6 +18,7 @@ import { DEFAULT_CAPS } from "../../modules/payments/guard-limits.ts";
 import { PERSONALITIES } from "../../modules/assistant/personality.ts";
 import { isPaint } from "../../modules/channels/chat-paint.ts";
 import { dayNumber } from "../../templates/education/fees/src/classes/settings.ts";
+import { MAX_SERVICES } from "../../templates/commerce/bookings/demo/personalise.ts";
 import { MAX_BATCHES, newCreditForm } from "./fees.ts";
 import { MAX_ITEMS, MAX_SLOTS } from "./orders.ts";
 import { MAX_LINES } from "./stock.ts";
@@ -96,7 +97,7 @@ function listOf(v: unknown, where: string, min: number, max: number, errors: str
 
 function readBookings(v: Obj, errors: string[]): BookingsPrefill {
   onlyKeys(v, ["services", "depositInr", "windowHours", "opens", "closes", "days", "capacity"], "The prefill", errors);
-  const services = listOf(v.services, "The services", 1, 4, errors).map((s, i) => {
+  const services = listOf(v.services, "The services", 1, MAX_SERVICES, errors).map((s, i) => {
     onlyKeys(s, ["names", "priceInr", "minutes"], `Service ${i + 1}`, errors);
     if (!isWhole(s.priceInr, 1, 1_000_000)) errors.push(`Service ${i + 1}: priceInr must be whole rupees above 0.`);
     if (!isWhole(s.minutes, 5, 480)) errors.push(`Service ${i + 1}: minutes must be from 5 to 480.`);
@@ -290,7 +291,7 @@ export function applyPreset(draft: Draft, preset: Preset, language: Language): v
   const p = preset.prefill;
   if (preset.template === "bookings") {
     const b = p as BookingsPrefill;
-    d.form.services = [...b.services.map((s) => ({ id: "", name: s.names[language], also: "", price: String(s.priceInr), minutes: String(s.minutes) })), ...blank(4 - b.services.length, () => ({ id: "", name: "", also: "", price: "", minutes: "30" }))];
+    d.form.services = [...b.services.map((s) => ({ id: "", name: s.names[language], also: "", price: String(s.priceInr), minutes: String(s.minutes) })), ...blank(MAX_SERVICES - b.services.length, () => ({ id: "", name: "", also: "", price: "", minutes: "30" }))];
     d.form.deposit = String(b.depositInr);
     d.windowHours = String(b.windowHours);
     d.form.opens = b.opens; d.form.closes = b.closes;

@@ -231,7 +231,7 @@ test("build --no-compile writes the spec and says it did not compile it", () => 
   assert.equal(existsSync(join(dir, "bundle.json")), false);
 });
 
-test("draft from the command line writes the draft and the template, and refuses a YAML file in plain words", () => {
+test("draft from the command line writes the draft and the template for JSON and YAML, and refuses unreadable files in plain words", () => {
   const dir = tempDir();
   const io = captureIo();
   assert.equal(main(["draft", exampleFile("refunds-api.openapi.json"), "--out", join(dir, "draft.json"), "--tool", "refunds"], io), 0);
@@ -239,9 +239,13 @@ test("draft from the command line writes the draft and the template, and refuses
   assert.equal(readFileSync(join(dir, "accept.template.json"), "utf8"), exampleText("accept.template.json"));
   writeFileSync(join(dir, "api.yaml"), "openapi: 3.0.0\ninfo:\n  title: x\n  version: '1'\npaths: {}\n");
   const yaml = captureIo();
-  assert.equal(main(["draft", join(dir, "api.yaml"), "--out", join(dir, "y.json")], yaml), 2);
-  assert.match(yaml.text(), /JSON only/u);
-  assert.equal(existsSync(join(dir, "y.json")), false);
+  assert.equal(main(["draft", join(dir, "api.yaml"), "--out", join(dir, "y.json")], yaml), 0);
+  assert.equal(existsSync(join(dir, "y.json")), true);
+  writeFileSync(join(dir, "bad.html"), "<html>not openapi</html>");
+  const bad = captureIo();
+  assert.equal(main(["draft", join(dir, "bad.html"), "--out", join(dir, "bad.json")], bad), 2);
+  assert.match(bad.text(), /not JSON or YAML/u);
+  assert.equal(existsSync(join(dir, "bad.json")), false);
 });
 
 // ---- with the real geo-guard ---------------------------------------------------------------------------------------------------------------

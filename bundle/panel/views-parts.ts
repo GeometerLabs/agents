@@ -2,7 +2,8 @@
 // and a button to take one out. Plain forms, no script. The rules are bundle/panel/parts.ts; what it says when it refuses comes from there. The few words here are in four
 // languages, Hindi, Malayalam and Kannada machine-written and waiting for a native reader like the rest of the panel's.
 import type { Language } from "../../modules/language/languages.ts";
-import { html } from "./html.ts";
+import { html, raw } from "./html.ts";
+import type { Raw } from "./html.ts";
 import { layout } from "./views.ts";
 import type { Ctx } from "./views.ts";
 
@@ -18,7 +19,44 @@ const WORDS: Record<Language, Words> = {
 
 export const partsLinkWord = (lang: Language): string => WORDS[lang].link;
 
-export interface PartsPageView { id: string; name: string; parts: string[]; carried?: string; addable: { part: string; block: string }[]; limit?: number; saved?: boolean; problems?: string[] }
+export interface PartsPageView { id: string; name: string; parts: string[]; carried?: string; addable: { part: string; block: string; values?: Record<string, string | undefined> }[]; limit?: number; saved?: boolean; problems?: string[] }
+
+function structuredPartFields(part: string, values: Record<string, string | undefined> = {}): Raw {
+  if (part === "orders") {
+    return html`
+  <label class="field"><span>Menu items (one per line: Name, Price, Daily stock)</span><textarea name="orders_menu" rows="5" spellcheck="false" placeholder="Veg Thali, 120, 20">${values.orders_menu ?? ""}</textarea></label>
+  <label class="field"><span>Pickup slots (one per line: HH:MM-HH:MM, Name)</span><textarea name="orders_pickup" rows="3" spellcheck="false" placeholder="12:00-13:00, lunch">${values.orders_pickup ?? ""}</textarea></label>
+  <div class="row">
+    <label class="field"><span>Cut-off days before</span><input name="orders_cutoff_days" inputmode="numeric" maxlength="2" value="${values.orders_cutoff_days ?? "0"}"></label>
+    <label class="field"><span>Cut-off time</span><input name="orders_cutoff_time" maxlength="5" value="${values.orders_cutoff_time ?? "18:00"}"></label>
+  </div>
+  <label class="field"><span>Advance</span><select name="orders_advance">
+    <option value="none" ${(values.orders_advance ?? "none") === "none" ? raw("selected") : ""}>No advance (pickup hold)</option>
+    <option value="part" ${values.orders_advance === "part" ? raw("selected") : ""}>50% advance</option>
+    <option value="full" ${values.orders_advance === "full" ? raw("selected") : ""}>Full advance</option>
+  </select></label>`;
+  }
+  if (part === "fees") {
+    return html`
+  <label class="field"><span>Mode</span><select name="fees_mode">
+    <option value="credit" ${(values.fees_mode ?? "credit") === "credit" ? raw("selected") : ""}>Credit book (khata)</option>
+    <option value="batches" ${values.fees_mode === "batches" ? raw("selected") : ""}>Monthly batches & students</option>
+  </select></label>
+  <label class="field"><span>Credit book people (one per line: Name, Phone, Amount)</span><textarea name="fees_people" rows="4" spellcheck="false" placeholder="Ramesh, 98450 12345, 2400">${values.fees_people ?? ""}</textarea></label>
+  <label class="field"><span>Batches (for batches mode: Batch Name, Monthly Fee)</span><textarea name="fees_batches" rows="3" spellcheck="false" placeholder="Class 8, 1200">${values.fees_batches ?? ""}</textarea></label>
+  <label class="field"><span>Students (for batches mode: Name, Parent Phone, Batch)</span><textarea name="fees_students" rows="4" spellcheck="false" placeholder="Aarav, 98111 11111, Class 8">${values.fees_students ?? ""}</textarea></label>`;
+  }
+  return html`
+  <div class="row">
+    <label class="field"><span>Supplier name</span><input name="stock_supplier_name" maxlength="80" value="${values.stock_supplier_name ?? ""}"></label>
+    <label class="field"><span>Supplier WhatsApp</span><input name="stock_supplier_phone" type="tel" inputmode="tel" maxlength="30" value="${values.stock_supplier_phone ?? ""}"></label>
+  </div>
+  <label class="field"><span>Catalogue (one per line: Item, Unit, Price)</span><textarea name="stock_catalogue" rows="5" spellcheck="false" placeholder="LED bulb 9W, box, 450">${values.stock_catalogue ?? ""}</textarea></label>
+  <div class="row">
+    <label class="field"><span>Max per order (INR)</span><input name="stock_max_order" inputmode="numeric" maxlength="8" value="${values.stock_max_order ?? "10000"}"></label>
+    <label class="field"><span>Monthly budget (INR)</span><input name="stock_monthly_budget" inputmode="numeric" maxlength="8" value="${values.stock_monthly_budget ?? "50000"}"></label>
+  </div>`;
+}
 
 export function partsPage(c: Ctx, v: PartsPageView): string {
   const p = WORDS[c.lang];
@@ -33,10 +71,14 @@ ${v.problems && v.problems.length > 0 ? html`<div class="errors" role="alert"><p
 <ul>${v.parts.map((part) => html`<li>${nameOf(part)}${v.carried === part ? html` (${p.carried})` : ""}${v.parts.length > 1 && v.carried !== part ? html` <form method="post" action="/shops/${v.id}/parts/remove" class="inline">${csrf}<input type="hidden" name="part" value="${part}"><button class="btn" type="submit">${p.remove}</button></form>` : ""}</li>`)}</ul>
 ${v.limit !== undefined ? html`<p>${p.limit(v.limit)}</p>` : ""}
 <h2>${p.add}</h2>
-${v.addable.length === 0 ? html`<p>${p.none}</p>` : v.addable.map((a) => html`<form method="post" action="/shops/${v.id}/parts/add" autocomplete="off">${csrf}<input type="hidden" name="part" value="${a.part}">
+${v.addable.length === 0 ? html`<p>${p.none}</p>` : v.addable.map((a) => html`<form method="post" action="/shops/${v.id}/parts/add" autocomplete="off">${csrf}<input type="hidden" name="part" value="${a.part}"><input type="hidden" name="mode" value="form">
   <h3>${nameOf(a.part)}</h3>
+  ${structuredPartFields(a.part, a.values)}
+  <button class="btn primary" type="submit">${p.addButton}</button></form>
+  <details><summary>${p.settings}</summary>
+  <form method="post" action="/shops/${v.id}/parts/add" autocomplete="off">${csrf}<input type="hidden" name="part" value="${a.part}"><input type="hidden" name="mode" value="json">
   <label class="field"><span>${p.settings}</span><textarea name="block" rows="12" spellcheck="false">${a.block}</textarea></label>
   <p class="hint">${p.settingsNote}</p>
-  <button class="btn primary" type="submit">${p.addButton}</button></form>`)}
+  <button class="btn" type="submit">${p.addButton}</button></form></details>`)}
 <p><a href="/shops/${v.id}">${c.w.common.back}</a></p>`);
 }

@@ -9,7 +9,9 @@
 // Ways in: an invitation then a passphrase (both modes); a reset link for a forgotten passphrase (both modes, made on the command line); and, on Geometer's
 // Operator server only, a local Operator's geometer.dev sign-in (fleet-signin.ts, plan decision 53). A shop OWNER never signs in here: owners use their own view's
 // setup QR and passkey.
-import { addPart, addable, exampleBlock, openCasesOf, partsOf, removePart } from "./parts.ts";
+import { addPart, addable, exampleBlock, openCasesOf, partBlockFromForm, partsOf, removePart } from "./parts.ts";
+import { applyQuickImportToDraft } from "./quick-import.ts";
+import { buildOperatorClaimPayload, writeOperatorClaim } from "./operator-claim.ts";
 import { partsLinkWord, partsPage } from "./views-parts.ts";
 import { partsLimitFor } from "../lib/parts-limit.ts";
 import { isPartName } from "../../templates/commerce/parts/src/settings.ts";
@@ -800,7 +802,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
   });
   // decision 65: the shop's template parts (panel/parts.ts says the rules): which it runs, add one, take one out. Writes settings.json and pathway.lock; the deployer then runs
   // the shop on go/cmd/parts at its next pass. The parts limit is the plan's (lib/parts-limit.ts, from the price list in force); the open cases are the runtime's own count.
-  const partsPageFor = async (r: Req, id: string, o: { saved?: boolean; problems?: string[]; block?: { part: string; text: string } } = {}): Promise<void> => {
+  const partsPageFor = async (r: Req, id: string, o: { saved?: boolean; problems?: string[]; block?: { part: string; text: string }; values?: { part: string; form: Record<string, string | undefined> } } = {}): Promise<void> => {
     const raw = rawSettings(shops, id) ?? {};
     const lock = shops.lock(id) ?? "";
     const limit = partsLimitFor(shops.fleet(id)?.plan, prices);
@@ -808,7 +810,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
       const t = templates().find((x) => x.id === part);
       let block: Record<string, unknown> = {};
       try { if (t?.settingsExample) block = exampleBlock(part, JSON.parse(readFileSync(join(t.folder, t.settingsExample), "utf8")) as Record<string, unknown>); } catch { block = {}; }
-      return { part, block: o.block?.part === part ? o.block.text : JSON.stringify(block, null, 2) };
+      return { part, block: o.block?.part === part ? o.block.text : JSON.stringify(block, null, 2), ...(o.values?.part === part ? { values: o.values.form } : {}) };
     });
     const carried = typeof raw.carried === "string" ? raw.carried : undefined;
     page(r, o.problems ? 400 : 200, partsPage(r.ctx(), { id, name: shops.settings(id)?.name ?? id, parts: partsOf(raw, lock), ...(carried ? { carried } : {}), addable: examples, ...(limit !== undefined ? { limit } : {}), ...(o.saved ? { saved: true } : {}), ...(o.problems ? { problems: o.problems } : {}) }));
@@ -822,11 +824,22 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const ref = shops.find(r.account!, r.params[0]);
     if (!ref) return notFound(r);
     const part = String(r.form.part ?? "");
-    const text = String(r.form.block ?? "");
+    const raw = rawSettings(shops, ref.id) ?? {};
     let block: unknown;
-    try { block = JSON.parse(text); } catch { return partsPageFor(r, ref.id, { problems: ["The part's settings are not valid JSON."], block: { part, text } }); }
-    const made = addPart({ settings: rawSettings(shops, ref.id) ?? {}, lock: shops.lock(ref.id) ?? "", part, block, plan: shops.fleet(ref.id)?.plan ?? null, limit: partsLimitFor(shops.fleet(ref.id)?.plan, prices) });
-    if (!made.ok) return partsPageFor(r, ref.id, { problems: made.errors, block: { part, text } });
+    const text = String(r.form.block ?? "");
+    if (r.form.mode === "form" && isPartName(part)) {
+      const t = templates().find((x) => x.id === part);
+      let example: Record<string, unknown> = {};
+      try { if (t?.settingsExample) example = exampleBlock(part, JSON.parse(readFileSync(join(t.folder, t.settingsExample), "utf8")) as Record<string, unknown>); } catch { example = {}; }
+      const langs = Array.isArray(raw.languages) ? (raw.languages as Language[]) : ["en" as Language];
+      const built = partBlockFromForm(part, r.form, example, langs);
+      if (!built.ok) return partsPageFor(r, ref.id, { problems: built.errors, values: { part, form: r.form } });
+      block = built.block;
+    } else {
+      try { block = JSON.parse(text); } catch { return partsPageFor(r, ref.id, { problems: ["The part's settings are not valid JSON."], block: { part, text } }); }
+    }
+    const made = addPart({ settings: raw, lock: shops.lock(ref.id) ?? "", part, block, plan: shops.fleet(ref.id)?.plan ?? null, limit: partsLimitFor(shops.fleet(ref.id)?.plan, prices) });
+    if (!made.ok) return partsPageFor(r, ref.id, { problems: made.errors, ...(r.form.mode === "form" ? { values: { part, form: r.form } } : { block: { part, text } }) });
     shops.writeFolder(ref.id, { settings: made.settings, runtime: shops.runtime(ref.id) ?? {}, lock: made.lock }, undefined, r.account!);
     log(`part ${part} added to ${ref.id} by ${r.account!.id}`);
     redirect(r, `/shops/${ref.id}/parts?saved=1`);
@@ -1087,6 +1100,18 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     page(r, 200, step === "checks" ? setupChecksPage(r.ctx(), checksView(r, d, template, [])) : setupStepPage(r.ctx(), stepView(r, d, template, n, []), step));
   });
 
+  on("POST", /^\/setup\/([A-Za-z0-9_-]{12,40})\/import$/u, "user", (r) => {
+    const d = loadDraft(r, r.params[0]);
+    const template = d && templates().find((t) => t.id === d.template);
+    if (!d || !template) return notFound(r);
+    const kind = template.setup === "orders" ? "orders" : template.setup === "fees" ? "fees" : template.setup === "bookings" ? "bookings" : undefined;
+    if (!kind) return notFound(r);
+    const outcome = applyQuickImportToDraft(d, r.form.importText ?? "", kind);
+    d.quickImportNotice = { imported: outcome.imported, skipped: outcome.skipped, warnings: outcome.warnings };
+    store.write(`drafts/${d.id}.json`, d);
+    redirect(r, `/setup/${d.id}/1`);
+  });
+
   on("POST", /^\/setup\/([A-Za-z0-9_-]{12,40})\/(\d)$/u, "user", (r) => {
     const d = loadDraft(r, r.params[0]);
     const template = d && templates().find((t) => t.id === d.template);
@@ -1171,6 +1196,22 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     }
     // what the shop does (a trade button's id, or the Operator's own words) is kept in the meta, once, when the shop is first saved; an edit keeps what is there
     shops.saveMeta(d.shopId, { ...shops.meta(d.shopId), ...(d.expectedBookings ? { expectedBookings: Number(d.expectedBookings) } : {}), ...(d.trade ? { trade: d.trade } : {}) });
+    // Auto-claim Operator shop notification (strictly PII-free per ADR-0055) when a Fleet-linked Operator creates a new shop
+    if (!d.editing && r.account!.fleetPartner) {
+      try {
+        const claim = buildOperatorClaimPayload({
+          shopId: d.shopId,
+          operatorPartnerId: r.account!.fleetPartner,
+          template: template.id,
+          isGateway: gateway,
+          hasWhatsApp: !d.whatsapp.none && d.whatsapp.numberId !== "",
+          claimedAt: new Date(now()).toISOString(),
+        });
+        writeOperatorClaim(config.serverDir, claim);
+      } catch (e) {
+        log(`shop ${d.shopId}: operator claim skipped (${(e as Error).message})`);
+      }
+    }
     // item 11i: every mood drawn once into the shop's own data (shops/<shop>/character), only when the look changed; the deployer draws it on its next pass if this fails
     try { const drawn = await ensureShopCharacter(config.serverDir, d.shopId, written(built)); if (drawn?.drawn) log(`shop ${d.shopId}: its character's pictures drawn (${drawn.version})`); }
     catch (e) { log(`shop ${d.shopId}: its character's pictures could not be drawn now (${(e as Error).message}); the deployer draws them`); }

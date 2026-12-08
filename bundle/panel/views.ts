@@ -571,7 +571,8 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
   const title = own && (step === "business" || step === "deposit") ? own.titles(c.w, d)[step === "business" ? "business" : "rules"] : w.steps[step];
   // a shop that started from a trade (presets.ts): its first form is full of example prices, and says so
   const prefilled = step === "business" && d.trade?.preset && !d.editing ? html`<p class="note">${presetWords(c.w).prefillNote}</p>` : "";
-  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${prefilled}`;
+  const importNotice = step === "business" && d.quickImportNotice ? html`<div class="notice" role="status"><p><b>Quick Import prefilled ${d.quickImportNotice.imported} row(s) for review.</b> Nothing is saved until you click Next and Save.</p>${d.quickImportNotice.warnings.length > 0 ? html`<ul>${d.quickImportNotice.warnings.map((x) => html`<li>${x}</li>`)}</ul>` : ""}${d.quickImportNotice.skipped.length > 0 ? html`<p class="note">Skipped ${d.quickImportNotice.skipped.length} line(s): ${d.quickImportNotice.skipped.slice(0, 5).map((x) => `line ${x.line} (${x.reason})`).join("; ")}</p>` : ""}</div>` : "";
+  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${title}</h1>${errorsBox(c, v.problems)}${importNotice}${prefilled}`;
   const back = v.now > 0 ? html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a> ` : "";
   const next = html`<button class="btn primary" type="submit">${c.w.common.next}</button>`;
   const shared = { csrf: csrf(c), text };
@@ -582,15 +583,30 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
   else if (step === "character") body = characterStepBody(c, { id: d.id, ...(d.shopId ? { shopId: d.shopId } : {}), character: d.character ?? newCharacterDraft(d.shopId ?? "shop"), form: d.form }, `/setup/${d.id}/${v.now + 1}`, back, next, shared);
   else if (step === "business") {
     const b = w.business;
-    body = html`<form method="post" action="/setup/${d.id}/${v.now + 1}">${csrf(c)}
+    const filledCount = d.form.services.reduce((last, r, i) => (r.name !== "" || r.price !== "" ? i + 1 : last), 0);
+    const primaryCount = Math.min(d.form.services.length, Math.max(4, filledCount + 1));
+    const renderSvc = (r: ShopForm["services"][number], i: number) => html`<div class="svc"><input type="hidden" name="svc_id_${i}" value="${r.id}">
+    ${text(b.serviceName, `svc_name_${i}`, r.name, { max: 80 })}${text(b.also, `svc_also_${i}`, r.also, { max: 200 })}
+    <div class="row">${text(b.price, `svc_price_${i}`, r.price, { mode: "numeric", max: 9 })}${text(b.minutes, `svc_minutes_${i}`, r.minutes, { mode: "numeric", max: 3 })}</div>
+    ${d.form.resourcesText || r.resource ? text("Equipment / pool (optional)", `svc_resource_${i}`, r.resource ?? "", { max: 40 }) : ""}</div>`;
+    const extraServices = d.form.services.slice(primaryCount);
+    body = html`<details class="mt"><summary>Quick Import: paste a menu or price list (review before saving)</summary>
+  <form method="post" action="/setup/${d.id}/import" autocomplete="off">${csrf(c)}
+    <label class="field"><span>Paste one service per line (e.g. Haircut - 300 - 30m or Facial, 800, 45)</span><textarea name="importText" rows="5" spellcheck="false" placeholder="Haircut - 300 - 30m&#10;Facial, 800, 45"></textarea></label>
+    <button class="btn" type="submit">Prefill services for review</button>
+  </form></details>
+<form method="post" action="/setup/${d.id}/${v.now + 1}">${csrf(c)}
   ${text(b.name, "name", d.form.name, { max: 80 })}
   <h2>${b.services}</h2><p class="note">${b.hint}</p>
-  ${d.form.services.map((r, i) => html`<div class="svc"><input type="hidden" name="svc_id_${i}" value="${r.id}">
-    ${text(b.serviceName, `svc_name_${i}`, r.name, { max: 80 })}${text(b.also, `svc_also_${i}`, r.also, { max: 200 })}
-    <div class="row">${text(b.price, `svc_price_${i}`, r.price, { mode: "numeric", max: 9 })}${text(b.minutes, `svc_minutes_${i}`, r.minutes, { mode: "numeric", max: 3 })}</div></div>`)}
+  ${d.form.services.slice(0, primaryCount).map((r, i) => renderSvc(r, i))}
+  ${extraServices.length > 0 ? html`<details><summary>More services (${primaryCount + 1}–${d.form.services.length})</summary>${extraServices.map((r, j) => renderSvc(r, primaryCount + j))}</details>` : ""}
   ${text(b.capacity, "capacity", d.form.capacity ?? "1", { mode: "numeric", max: 2 })}
   <div class="row">${text(b.opens, "opens", d.form.opens, { type: "time", max: 5 })}${text(b.closes, "closes", d.form.closes, { type: "time", max: 5 })}</div>
   <div class="field"><span>${b.openOn}</span><div class="days">${b.dayNames.map((n, i) => html`<label><input type="checkbox" name="day_${i}" ${d.form.days[i] ? raw("checked") : ""}> ${n}</label>`)}</div></div>
+  <details ${d.form.slotMinutes || d.form.bufferMinutes || d.form.resourcesText ? raw("open") : ""}><summary>Rental &amp; slot options (optional)</summary>
+    <div class="row">${text("Slot step (minutes)", "slotMinutes", d.form.slotMinutes ?? "", { mode: "numeric", max: 4 })}${text("Buffer between bookings (minutes)", "bufferMinutes", d.form.bufferMinutes ?? "", { mode: "numeric", max: 4 })}</div>
+    <label class="field"><span>Named equipment pools (one per line: name = count)</span><textarea name="resourcesText" rows="3" spellcheck="false" placeholder="tractor = 2&#10;sprayer = 1">${d.form.resourcesText ?? ""}</textarea></label>
+  </details>
   ${back}${next}</form>`;
   } else if (step === "deposit") {
     const s = w.depositStep;
@@ -619,28 +635,11 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
     const p = c.w.upi.setup;
     const paying = paymentModuleOf(d);
     const guide =(steps: string[]) => html`<ol class="guide">${steps.map((s) => html`<li>${s}</li>`)}</ol>`;
-    body = html`<p>${a.intro}</p><form method="post" action="/setup/${d.id}/${v.now + 1}" autocomplete="off">${csrf(c)}
-  ${t.accounts.includes("whatsapp") ? html`<h2>${a.whatsapp.title}</h2>
-    <div class="field"><label><input type="checkbox" name="waNone" value="1" ${d.whatsapp.none ? raw("checked") : ""}> ${a.whatsapp.none}</label><p class="help">${a.whatsapp.noneHelp}</p></div>
-    <p>${a.whatsapp.intro}</p>${guide(a.whatsapp.steps)}
-    ${text(a.whatsapp.number, "waNumber", d.whatsapp.businessNumber, { type: "tel", mode: "tel", max: 30 })}
-    <div class="field"><label><input type="radio" name="waProvider" value="meta" ${d.whatsapp.provider === undefined ? raw("checked") : ""}> ${a.whatsapp.selfServe.choiceMeta}</label>
-      <label><input type="radio" name="waProvider" value="gupshup-selfserve" ${d.whatsapp.provider === "gupshup-selfserve" ? raw("checked") : ""}> ${a.whatsapp.selfServe.choiceGupshup}</label></div>
-    ${text(a.whatsapp.numberId, "waNumberId", d.whatsapp.provider ? "" : d.whatsapp.numberId, { mode: "numeric", max: 20 })}
-    ${text(waWords(c.lang).setup.wabaId, "waWabaId", d.whatsapp.provider ? "" : d.whatsapp.wabaId ?? "", { mode: "numeric", max: 20, help: waWords(c.lang).setup.wabaIdHelp })}
-    ${secret(c, a.whatsapp.token, "waToken", v.receipts.whatsapp_token)}${secret(c, a.whatsapp.appSecret, "waAppSecret", v.receipts.whatsapp_app_secret)}
-    <h3>${a.whatsapp.selfServe.title}</h3><p>${a.whatsapp.selfServe.intro}</p>
-    <p><a href="https://www.gupshup.io/" rel="noopener noreferrer" target="_blank">${a.whatsapp.selfServe.signup}</a> · <a href="https://docs.gupshup.io/docs/quickstart-create-and-configure-access-api" rel="noopener noreferrer" target="_blank">${a.whatsapp.selfServe.guide}</a></p>
-    ${guide(a.whatsapp.selfServe.steps)}
-    ${text(a.whatsapp.selfServe.appName, "waAppName", d.whatsapp.appName ?? "", { max: 64 })}${text(waWords(c.lang).setup.appId, "waAppId", d.whatsapp.appId ?? "", { max: 64, help: waWords(c.lang).setup.appIdHelp })}${secret(c, a.whatsapp.selfServe.apiKey, "waApiKey", v.receipts.gupshup_apikey)}
-    ${secret(c, a.whatsapp.selfServe.pathToken, "waPathToken", v.receipts.whatsapp_path_token)}${v.whatsappWebhookUrl ? html`<p>${a.whatsapp.selfServe.callback}</p><code class="addr">${v.whatsappWebhookUrl}/SECRET-WORD</code>` : ""}` : ""}
-  ${t.accounts.includes("calendar") ? html`<h2>${a.calendar.title}</h2><p>${a.calendar.useOwn}</p>
-    <div class="field"><label><input type="checkbox" name="calUse" value="google" ${d.calendar.use === "google" ? raw("checked") : ""}> ${a.calendar.useGoogle}</label></div>
-    <p>${a.calendar.intro}</p>${guide(a.calendar.steps)}
-    ${v.shareAddress ? html`<p>${a.calendar.shareAddress}</p><code class="addr">${v.shareAddress}</code>` : html`<p class="note">${a.calendar.noAddress}</p>`}
-    ${text(a.calendar.id, "calId", d.calendar.id, { max: 200 })}
-    ${v.shareAddress ? "" : secret(c, a.calendar.json, "calJson", v.receipts["google_service_account.json"], "textarea")}` : ""}
+    const waOpen = !d.whatsapp.none && (d.whatsapp.businessNumber !== "" || v.problems.length > 0);
+    body = html`<div class="notice"><p><b>Fastest launch: Web + UPI.</b> Enter the shop's UPI ID below to launch on your booking/shop page immediately. WhatsApp is optional (Step 2) and can be connected anytime.</p></div>
+<p>${a.intro}</p><form method="post" action="/setup/${d.id}/${v.now + 1}" autocomplete="off">${csrf(c)}
   ${t.accounts.includes("payment") ? html`<h2>${p.heading}</h2><p>${p.intro}</p>
+    ${d.upiWarnings && d.upiWarnings.length > 0 ? html`<div class="notice warn" role="status"><ul>${d.upiWarnings.map((x) => html`<li>${x}</li>`)}</ul></div>` : ""}
     <div class="field"><div class="days">
       <label><input type="radio" name="payMod" value="${DEFAULT_PROVIDER.id}" ${!providerById(paying)?.gateway ? raw("checked") : ""}> ${p.optionUpi}</label>
       ${GATEWAYS.map((g) => html`<label><input type="radio" name="payMod" value="${g.id}" ${paying === g.id ? raw("checked") : ""}> ${g.gateway!.setup.words[c.lang].option}</label>`)}</div></div>
@@ -658,6 +657,27 @@ export function setupStepPage(c: Ctx, v: StepView, step: "business" | "deposit" 
       <label><input type="radio" name="gwMode" value="test" ${d.gateway.mode === "test" ? raw("checked") : ""}> ${ga.modeTest}</label></div></div>
     ${text(ga.keyId, "gwKeyId", paying === g.id ? d.gateway.keyId : "", { max: 60 })}${secret(c, ga.keySecret, "gwKeySecret", v.receipts[gw.secrets.key])}${secret(c, ga.webhookSecret, "gwWebhook", v.receipts[gw.secrets.webhook])}</details>`;
     })}` : ""}
+  ${t.accounts.includes("calendar") ? html`<h2>${a.calendar.title}</h2><p>${a.calendar.useOwn}</p>
+    <div class="field"><label><input type="checkbox" name="calUse" value="google" ${d.calendar.use === "google" ? raw("checked") : ""}> ${a.calendar.useGoogle}</label></div>
+    <details ${d.calendar.use === "google" ? raw("open") : ""}><summary>Google Calendar settings (optional)</summary><p>${a.calendar.intro}</p>${guide(a.calendar.steps)}
+    ${v.shareAddress ? html`<p>${a.calendar.shareAddress}</p><code class="addr">${v.shareAddress}</code>` : html`<p class="note">${a.calendar.noAddress}</p>`}
+    ${text(a.calendar.id, "calId", d.calendar.id, { max: 200 })}
+    ${v.shareAddress ? "" : secret(c, a.calendar.json, "calJson", v.receipts["google_service_account.json"], "textarea")}</details>` : ""}
+  ${t.accounts.includes("whatsapp") ? html`<h2>${a.whatsapp.title} (Optional — Step 2)</h2>
+    <div class="field"><label><input type="checkbox" name="waNone" value="1" ${d.whatsapp.none ? raw("checked") : ""}> ${a.whatsapp.none}</label><p class="help">${a.whatsapp.noneHelp}</p></div>
+    <details ${waOpen ? raw("open") : ""}><summary>Connect WhatsApp now (Meta or Gupshup)</summary>
+    <p>${a.whatsapp.intro}</p>${guide(a.whatsapp.steps)}
+    ${text(a.whatsapp.number, "waNumber", d.whatsapp.businessNumber, { type: "tel", mode: "tel", max: 30 })}
+    <div class="field"><label><input type="radio" name="waProvider" value="meta" ${d.whatsapp.provider === undefined ? raw("checked") : ""}> ${a.whatsapp.selfServe.choiceMeta}</label>
+      <label><input type="radio" name="waProvider" value="gupshup-selfserve" ${d.whatsapp.provider === "gupshup-selfserve" ? raw("checked") : ""}> ${a.whatsapp.selfServe.choiceGupshup}</label></div>
+    ${text(a.whatsapp.numberId, "waNumberId", d.whatsapp.provider ? "" : d.whatsapp.numberId, { mode: "numeric", max: 20 })}
+    ${text(waWords(c.lang).setup.wabaId, "waWabaId", d.whatsapp.provider ? "" : d.whatsapp.wabaId ?? "", { mode: "numeric", max: 20, help: waWords(c.lang).setup.wabaIdHelp })}
+    ${secret(c, a.whatsapp.token, "waToken", v.receipts.whatsapp_token)}${secret(c, a.whatsapp.appSecret, "waAppSecret", v.receipts.whatsapp_app_secret)}
+    <h3>${a.whatsapp.selfServe.title}</h3><p>${a.whatsapp.selfServe.intro}</p>
+    <p><a href="https://www.gupshup.io/" rel="noopener noreferrer" target="_blank">${a.whatsapp.selfServe.signup}</a> · <a href="https://docs.gupshup.io/docs/quickstart-create-and-configure-access-api" rel="noopener noreferrer" target="_blank">${a.whatsapp.selfServe.guide}</a></p>
+    ${guide(a.whatsapp.selfServe.steps)}
+    ${text(a.whatsapp.selfServe.appName, "waAppName", d.whatsapp.appName ?? "", { max: 64 })}${text(waWords(c.lang).setup.appId, "waAppId", d.whatsapp.appId ?? "", { max: 64, help: waWords(c.lang).setup.appIdHelp })}${secret(c, a.whatsapp.selfServe.apiKey, "waApiKey", v.receipts.gupshup_apikey)}
+    ${secret(c, a.whatsapp.selfServe.pathToken, "waPathToken", v.receipts.whatsapp_path_token)}${v.whatsappWebhookUrl ? html`<p>${a.whatsapp.selfServe.callback}</p><code class="addr">${v.whatsappWebhookUrl}/SECRET-WORD</code>` : ""}</details>` : ""}
   ${back}${next}</form>`;
   }
   return layout(c, title, html`${head}${body}`);
@@ -719,7 +739,8 @@ export function setupChecksPage(c: Ctx, v: ChecksView): string {
   const w = c.w.setup;
   const k = w.checks;
   const d = v.draft;
-  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
+  const upiWarn = d.upiWarnings && d.upiWarnings.length > 0 ? html`<div class="notice warn" role="status"><p><b>Check the UPI ID before saving:</b></p><ul>${d.upiWarnings.map((x) => html`<li>${x}</li>`)}</ul></div>` : "";
+  const head = html`<p class="note">${w.progress(v.now + 1, v.steps.length)}</p>${stepsBar(c, v.steps, v.now)}<h1>${w.steps.checks}</h1>${errorsBox(c, v.problems)}${upiWarn}${(d.lostDetails ?? []).map((n) => html`<div class="notice" role="status">${keepWords(c.w).lost(n)}</div>`)}`;
   const hand = v.checks?.hand;
   const back = html`<a class="btn" href="/setup/${d.id}/${v.now}">${c.w.common.back}</a>`;
   // a listings-only shop has no hand check, no connections and no go-live paper: its last step says what it is, saves it, and points the Operator at the owner's first sign-in

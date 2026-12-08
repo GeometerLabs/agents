@@ -1,14 +1,14 @@
 // From an OpenAPI file to a Guard limits spec, with a person in the middle.
 //
-//   node companies/openapi-to-spec.ts draft <openapi.json> --out draft.json
-//        Reads the API and writes a DRAFT: every call it finds, and suggested rules and limits for the calls that look consequential, each with a
+//   node companies/openapi-to-spec.ts draft <openapi.json|openapi.yaml> --out draft.json
+//        Reads the API (JSON or YAML) and writes a DRAFT: every call it finds, and suggested rules and limits for the calls that look consequential, each with a
 //        "review" note and blanks (numbers, thresholds) that only you can fill. A draft is not a Guard spec and Guard cannot load it. It also writes
 //        accept.template.json: the same suggestions, all switched off, with the blanks empty.
 //   node companies/openapi-to-spec.ts build --draft draft.json --accept accept.json --out spec.json
 //        Writes a Guard limits spec from the parts you kept in your accept file, then compiles it with the real `geo-guard compile` and checks the
 //        result with `geo-guard verify-bundle`. With no accept file, or with a blank left in a part you kept, it writes nothing.
 //
-// Zero dependencies. JSON only (a YAML parser is more code than this should carry). The format Guard reads is monorepo/docs/guard-limits-spec.md.
+// Zero dependencies (native JSON and lightweight YAML). The format Guard reads is monorepo/docs/guard-limits-spec.md.
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -458,11 +458,13 @@ export interface Io { out(line: string): void; err(line: string): void }
 const stdio: Io = { out: (l) => console.log(l), err: (l) => console.error(l) };
 
 const USAGE = `Usage:
-  node companies/openapi-to-spec.ts draft <openapi.json> --out draft.json [--tool NAME] [--base-path /v1] [--accept-template accept.template.json]
+  node companies/openapi-to-spec.ts draft <openapi.json|openapi.yaml> --out draft.json [--tool NAME] [--base-path /v1] [--accept-template accept.template.json]
+  node companies/accept-draft.ts --draft draft.json --out accept.json --tenant T --reviewed-by ID --keep-route ... --keep-rule ... [--interactive]
   node companies/openapi-to-spec.ts build --draft draft.json --accept accept.json --out spec.json [--bundle bundle.json]
         [--guard-toml guard.toml --upstream host:443 [--listen 127.0.0.1:8080] [--agent-id NAME] [--plain-http] [--force]] [--no-compile]
+  node companies/approvals-inbox.ts --guard-url http://127.0.0.1:9090 [--listen 127.0.0.1:8787]
 
-  draft   reads the API and writes a DRAFT with suggested rules (not a Guard spec), plus a template for your accept file.
+  draft   reads the API (JSON or YAML) and writes a DRAFT with suggested rules (not a Guard spec), plus a template for your accept file.
   build   writes a Guard limits spec from the parts you kept, compiles it with geo-guard, and verifies the result.
 
 Exit codes: 0 done; 1 refused (the accept file, or Guard's compiler); 2 used wrongly or no accept file; 3 the spec was written but not compiled (no geo-guard found).`;

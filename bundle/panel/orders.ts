@@ -20,10 +20,10 @@ import { applyDiscountBoxes, discountBlock, discountDraftOf, newDiscountDraft, w
 import type { FloorItem } from "./discounts.ts";
 
 /** A phone form with room for this many menu items. A shop with more is set up by a builder, who can write the file. */
-export const MAX_ITEMS = 30;
+export const MAX_ITEMS = 100;
 /** And this many slots in a list, and places in the delivery area. */
-export const MAX_SLOTS = 8;
-export const MAX_PLACES = 30;
+export const MAX_SLOTS = 16;
+export const MAX_PLACES = 60;
 
 /** What the Orders form shows and sends back. Every value is text, as typed. */
 export interface OrdersForm {
@@ -38,6 +38,15 @@ export interface OrdersForm {
   /** "none" (24 Nov 2026): "keep one for me", the pickup hold: nothing paid ahead, the owner accepts each hold (go/internal/orders agent_hold.go). */
   advanceMode: "full" | "part" | "none"; advancePercent: string; holdMinutes: string;
   maxPerDay: string; maxItems: string; daysAhead: string; windowHours: string; refund: string; approveOver: string;
+  /**
+   * Optional structured monthly plans (e.g. tiffin subscriptions): one plan per line:
+   *   Plan Name, Slot Name or ID, Days (Mon-Fri or Mon-Sat or Mon,Wed,Fri), Monthly Price INR
+   * Left empty and untouched when editing preserves any saved `plans` block via keep.ts.
+   */
+  plansText?: string;
+  plansCutoffDays?: string;
+  plansCutoffTime?: string;
+  plansCredits?: "carry" | "expire";
   /**
    * Kept from a shop being changed, so its orders still find their items and slots: the id a name had ("i:veg thali", "p:lunch", "d:lunch"). Never typed. What the form has no box for
    * (a slot's own cut-off and most orders, the reminder, the monthly plans) is not carried here: keep.ts puts it back from the saved settings when the shop is saved (17 Nov, item 7).
@@ -83,6 +92,51 @@ export const placesOf = (area: string): string[] => {
   const seen = new Set<string>();
   return area.split(/[,\n]/u).map((p) => p.trim().slice(0, 40)).filter((p) => p !== "" && !seen.has(p.toLowerCase()) && (seen.add(p.toLowerCase()), true)).slice(0, MAX_PLACES);
 };
+
+const WEEKDAY_MAP: Record<string, number> = { sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 };
+
+/** Parse weekday specification like "Mon-Fri", "Mon-Sat", "Daily", or "Mon Wed Fri" into sorted unique weekday numbers (0=Sun..6=Sat). */
+export function parsePlanWeekdays(raw: string): number[] | undefined {
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === "daily" || cleaned === "all" || cleaned === "everyday") return [0, 1, 2, 3, 4, 5, 6];
+  if (cleaned === "weekdays") return [1, 2, 3, 4, 5];
+  const range = /^([a-z]+)\s*(?:-|–|—|to)\s*([a-z]+)$/u.exec(cleaned);
+  if (range) {
+    const a = WEEKDAY_MAP[range[1]];
+    const b = WEEKDAY_MAP[range[2]];
+    if (a === undefined || b === undefined) return undefined;
+    const out: number[] = [];
+    for (let d = a; ; d = (d + 1) % 7) {
+      out.push(d);
+      if (d === b) break;
+    }
+    return [...new Set(out)].sort((x, y) => x - y);
+  }
+  const tokens = cleaned.split(/[\s+/;]+/u).filter(Boolean);
+  if (tokens.length === 0) return undefined;
+  const nums: number[] = [];
+  for (const t of tokens) {
+    const d = WEEKDAY_MAP[t];
+    if (d === undefined) return undefined;
+    nums.push(d);
+  }
+  return [...new Set(nums)].sort((x, y) => x - y);
+}
+
+/**
+ * One monthly plan line as typed: "Weekday Lunch, lunch, Mon-Fri, 2400".
+ * Format: Name, Slot (name or id), Weekdays, Monthly Price INR.
+ */
+export function planLine(line: string): { name: string; slot: string; weekdays: number[]; price: string } | undefined {
+  const parts = line.split(",").map((p) => p.trim());
+  if (parts.length < 4) return undefined;
+  const price = parts[parts.length - 1].replace(/^₹\s*/u, "");
+  const weekdays = parsePlanWeekdays(parts[parts.length - 2]);
+  const slot = parts[parts.length - 3];
+  const name = parts.slice(0, -3).join(", ");
+  if (!name || !slot || !weekdays || weekdays.length === 0) return undefined;
+  return { name: name.slice(0, 60), slot: slot.slice(0, 40), weekdays, price };
+}
 
 /** The settings of the template's example, as the form's starting point: its rules are the template's defaults; the shop, menu and slots are the Operator's own. */
 export function newOrdersDraft(id: string, accountId: string, template: Template, example: Settings, now: string): Draft {
@@ -168,6 +222,10 @@ export function applyOrdersRules(draft: Draft, body: Body, w: Words): StepResult
     cutoffDays: text(body.cutoffDays, 2), cutoffTime: text(body.cutoffTime, 5), pickup: (body.pickup ?? "").slice(0, 2000), delivery: (body.delivery ?? "").slice(0, 2000), area: (body.area ?? "").slice(0, 2000),
     advanceMode: body.advanceMode === "full" ? "full" : body.advanceMode === "none" ? "none" : "part", advancePercent: text(body.advancePercent, 3), holdMinutes: text(body.holdMinutes, 4),
     maxPerDay: text(body.maxPerDay, 5), maxItems: text(body.maxItems, 3), daysAhead: text(body.daysAhead, 2), windowHours: text(body.windowHours, 3), refund: text(body.refund, 9), approveOver: text(body.approveOver, 9),
+    ...(body.plansText !== undefined ? { plansText: body.plansText.slice(0, 4000) } : {}),
+    ...(body.plansCutoffDays !== undefined ? { plansCutoffDays: text(body.plansCutoffDays, 2) } : {}),
+    ...(body.plansCutoffTime !== undefined ? { plansCutoffTime: text(body.plansCutoffTime, 5) } : {}),
+    ...(body.plansCredits === "expire" || body.plansCredits === "carry" ? { plansCredits: body.plansCredits } : {}),
   };
   if (!whole(next.cutoffDays, 0, 7)) problems.push(o.cutoffDaysBad);
   if (!CLOCK.test(padClock(next.cutoffTime))) problems.push(o.cutoffTimeBad);
@@ -195,6 +253,22 @@ export function applyOrdersRules(draft: Draft, body: Body, w: Words): StepResult
   const dearest = Math.max(0, ...lines(ordersOf(draft).menu).map((l) => menuLine(l)).flatMap((m) => (m && whole(m.price, 1, 100_000) ? [Number(m.price)] : [])));
   if (whole(next.maxItems, 1, 100) && dearest > 0 && Number(next.maxItems) * dearest * 100 > DEFAULT_CAPS.refundPaisePerDay) {
     problems.push(o.orderTooBig(`₹${(Number(next.maxItems) * dearest).toLocaleString("en-IN")}`, `₹${(DEFAULT_CAPS.refundPaisePerDay / 100).toLocaleString("en-IN")}`));
+  }
+  // Optional structured monthly plans (e.g. tiffin subscriptions)
+  if ((next.plansText ?? "").trim() !== "") {
+    const planRows = lines(next.plansText!);
+    if (planRows.length > 12) problems.push("Monthly plans: at most 12 plan types fit in the form.");
+    else {
+      planRows.forEach((line, i) => {
+        const p = planLine(line);
+        if (!p) { problems.push(`Monthly plan row ${i + 1}: write Name, Slot, Weekdays (e.g. Mon-Fri), Monthly Price.`); return; }
+        if (!whole(p.price, 1, 100_000)) problems.push(`Monthly plan row ${i + 1}: price must be whole rupees from 1 to 100000.`);
+      });
+    }
+    const pDays = next.plansCutoffDays ?? next.cutoffDays;
+    const pTime = padClock(next.plansCutoffTime ?? next.cutoffTime);
+    if (pDays !== "" && !whole(pDays, 0, 7)) problems.push("Monthly plans cut-off days must be 0 to 7.");
+    if (pTime !== "" && !CLOCK.test(pTime)) problems.push("Monthly plans cut-off time must be HH:MM (24-hour).");
   }
   // E1: the discount boxes, checked by readDiscounts against the menu as typed at the first step
   const boxes = applyDiscountBoxes(body, menuItems(ordersOf(draft).menu), "item");
@@ -234,6 +308,30 @@ export function buildOrdersSettings(draft: Draft, example: Settings, saved?: unk
   // The save cannot be reached before the accounts step has checked the UPI ID.
   const upi = !providerById(paymentModuleOf(draft))?.gateway;
   const payment = upi && (vpaProblem(draft.payment?.upiId) !== null || payeeProblem(draft.payment?.payee) !== null) ? PREVIEW_PAYMENT : paymentBlock(draft);
+  // Optional structured monthly plans block: written only when the Operator filled in plansText (leaving saved plans intact via keepHidden when untouched).
+  const planRows = lines(f.plansText ?? "").map((l) => planLine(l)).flatMap((p) => (p ? [p] : []));
+  const slotLookup = new Map<string, string>();
+  all.forEach((m, i) => {
+    slotLookup.set(slotIds[i].toLowerCase(), slotIds[i]);
+    if (m.name !== "") slotLookup.set(m.name.toLowerCase(), slotIds[i]);
+  });
+  const planIds = idsFrom(planRows.map((p) => p.name), "plan");
+  const plansBlock = planRows.length > 0 ? {
+    plans: {
+      types: planRows.map((p, i) => ({
+        id: planIds[i],
+        names: named(p.name),
+        slotId: slotLookup.get(p.slot.toLowerCase()) ?? p.slot,
+        weekdays: p.weekdays,
+        priceInr: n(p.price),
+      })),
+      cutoff: {
+        daysBefore: f.plansCutoffDays && WHOLE.test(f.plansCutoffDays) ? Number(f.plansCutoffDays) : n(f.cutoffDays),
+        time: f.plansCutoffTime && CLOCK.test(padClock(f.plansCutoffTime)) ? padClock(f.plansCutoffTime) : f.cutoffTime,
+      },
+      credits: f.plansCredits === "expire" ? "expire" : "carry",
+    },
+  } : {};
   const raw = {
     name: draft.form.name, ...(f.address !== "" ? { address: f.address } : {}), timezone: (saved as { timezone?: string } | undefined)?.timezone ?? example.timezone, languages,
     menu: items.map((m, i) => ({ id: itemIds[i], names: named(m.name), priceInr: n(m.price), dailyStock: n(m.stock) })),
@@ -246,6 +344,7 @@ export function buildOrdersSettings(draft: Draft, example: Settings, saved?: unk
     payment,
     owner: { whatsapp: draft.ownerNumber, language: draft.ownerLanguage, approveOverInr: n(f.approveOver) },
     ...approversFromDraft(draft),
+    ...plansBlock,
   };
   const kept = (saved === undefined ? raw : keepHidden(raw, saved, KEEP.orders)) as Record<string, unknown>;
   // E1: the discount block from the boxes, its floors on the ids the items got now

@@ -31,11 +31,20 @@ export function feesBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | s
   const b = c.w.setup.fees.business;
   const k = classesWords(c.w);
   const f = feesOf(d);
-  return html`<form method="post" action="${action}">${h.csrf}
+  const filledBatches = f.batches.reduce((last, r, i) => (r.name !== "" || r.fee !== "" ? i + 1 : last), 0);
+  const primaryBatches = Math.min(MAX_BATCHES, Math.max(6, filledBatches + 1));
+  const extraBatches = f.batches.slice(primaryBatches, MAX_BATCHES);
+  return html`<details class="mt"><summary>Quick Import: paste student &amp; batch CSV (review before saving)</summary>
+  <form method="post" action="/setup/${d.id}/import" autocomplete="off">${h.csrf}
+    <label class="field"><span>Paste CSV (Name, Parent Phone, Batch, optional Monthly Fee)</span><textarea name="importText" rows="5" spellcheck="false" placeholder="Aarav Sharma, 98111 11111, Class 8, 1200&#10;Meera Nair, 98222 22222, Class 10, 1800"></textarea></label>
+    <button class="btn" type="submit">Prefill batches &amp; students for review</button>
+  </form></details>
+<form method="post" action="${action}">${h.csrf}
   ${h.text(b.name, "name", d.form.name, { max: 80 })}
   ${h.text(b.address, "address", f.address, { max: 120 })}
   <h2>${b.batches}</h2><p class="note">${b.batchesHint}</p>
-  ${f.batches.slice(0, MAX_BATCHES).map((r, i) => html`<div class="svc"><div class="row">${h.text(b.batchName, `batch_name_${i}`, r.name, { max: 60 })}${h.text(b.batchFee, `batch_fee_${i}`, r.fee, { mode: "numeric", max: 9 })}</div></div>`)}
+  ${f.batches.slice(0, primaryBatches).map((r, i) => html`<div class="svc"><div class="row">${h.text(b.batchName, `batch_name_${i}`, r.name, { max: 60 })}${h.text(b.batchFee, `batch_fee_${i}`, r.fee, { mode: "numeric", max: 9 })}</div></div>`)}
+  ${extraBatches.length > 0 ? html`<details><summary>More batches (${primaryBatches + 1}–${MAX_BATCHES})</summary>${extraBatches.map((r, j) => html`<div class="svc"><div class="row">${h.text(b.batchName, `batch_name_${primaryBatches + j}`, r.name, { max: 60 })}${h.text(b.batchFee, `batch_fee_${primaryBatches + j}`, r.fee, { mode: "numeric", max: 9 })}</div></div>`)}</details>` : ""}
   <label class="field"><span>${b.students}</span><textarea name="students" rows="8" autocomplete="off" spellcheck="false">${f.students}</textarea><p class="help">${b.studentsHelp}</p></label>
   <h2>${k.heading}</h2><p class="note">${k.linkNote}</p>
   <label class="field"><span>${k.label}</span><textarea name="timetable" rows="5" autocomplete="off" spellcheck="false">${f.timetable ?? ""}</textarea><p class="help">${k.help}</p></label>

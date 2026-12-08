@@ -23,6 +23,7 @@ import type { ShopMeta } from "./shops.ts";
 import type { CharacterDraft } from "./character.ts";
 import { applyDiscountBoxes, discountBlock, discountDraftOf, newDiscountDraft, withDiscounts } from "./discounts.ts";
 import type { DiscountDraft } from "./discounts.ts";
+import { validateUpiId } from "./upi-validate.ts";
 
 export type Body = Record<string, string | undefined>;
 
@@ -73,6 +74,10 @@ export interface Draft {
    * its shop's saved "discounts" block is kept as it was.
    */
   discounts?: DiscountDraft;
+  /** Non-blocking UPI handle warnings from validateUpiId, shown to the human before saving. */
+  upiWarnings?: string[];
+  /** Banner summary from Quick Import (prefilled rows and any skipped lines), cleared on next step save. */
+  quickImportNotice?: { imported: number; skipped: { line: number; text: string; reason: string }[]; warnings: string[] };
 }
 
 /** The module is a provider's id (modules/payments/providers): UPI's ID and payee are kept here, a gateway's key in `Draft.gateway`. */
@@ -171,6 +176,7 @@ export function applyBusiness(draft: Draft, body: Body, w: Words): StepResult {
   const name = text(body.name, 80);
   const services = Array.from({ length: MAX_SERVICES }, (_, i) => ({
     id: text(body[`svc_id_${i}`], 40), name: text(body[`svc_name_${i}`], 80), also: text(body[`svc_also_${i}`], 200), price: text(body[`svc_price_${i}`], 12), minutes: text(body[`svc_minutes_${i}`], 6) || "30",
+    ...(text(body[`svc_resource_${i}`], 40) !== "" ? { resource: text(body[`svc_resource_${i}`], 40) } : {}),
   }));
   if (name === "") problems.push(s.nameEmpty);
   let used = 0;
@@ -189,8 +195,33 @@ export function applyBusiness(draft: Draft, body: Body, w: Words): StepResult {
   // 17 Nov: how many bookings may run at the same time (the shared pool); a form from before this field leaves it empty, which is one
   const capacity = text(body.capacity, 2) || "1";
   if (!WHOLE.test(capacity) || Number(capacity) < 1 || Number(capacity) > 50) problems.push(w.setup.business.capacityBad);
+  // Optional structured rental & slot options (slotMinutes, bufferMinutes, named equipment pools)
+  const slotMinutes = body.slotMinutes !== undefined ? text(body.slotMinutes, 4) : draft.form.slotMinutes;
+  const bufferMinutes = body.bufferMinutes !== undefined ? text(body.bufferMinutes, 4) : draft.form.bufferMinutes;
+  const resourcesText = body.resourcesText !== undefined ? body.resourcesText.slice(0, 1000) : draft.form.resourcesText;
+  if (slotMinutes !== undefined && slotMinutes !== "" && (!WHOLE.test(slotMinutes) || Number(slotMinutes) < 5 || Number(slotMinutes) > 480)) {
+    problems.push("Slot step minutes must be a whole number from 5 to 480.");
+  }
+  if (bufferMinutes !== undefined && bufferMinutes !== "" && (!WHOLE.test(bufferMinutes) || Number(bufferMinutes) < 0 || Number(bufferMinutes) > 240)) {
+    problems.push("Buffer minutes between bookings must be a whole number from 0 to 240.");
+  }
+  if (resourcesText && resourcesText.trim() !== "") {
+    resourcesText.split(/\r?\n/u).forEach((rawLine, idx) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      if (!/^[a-z0-9_-]{1,40}\s*(?:=|:|,|\s)\s*[1-9]\d{0,2}$/iu.test(line)) {
+        problems.push(`Equipment pool line ${idx + 1}: write name = count (for example: tractor = 2).`);
+      }
+    });
+  }
   // Kept even when something is wrong, so the form comes back as it was typed.
-  draft.form = { ...draft.form, name, services, opens, closes, days, capacity };
+  draft.form = {
+    ...draft.form, name, services, opens, closes, days, capacity,
+    ...(slotMinutes !== undefined ? { slotMinutes } : {}),
+    ...(bufferMinutes !== undefined ? { bufferMinutes } : {}),
+    ...(resourcesText !== undefined ? { resourcesText } : {}),
+  };
+  delete draft.quickImportNotice;
   return { problems };
 }
 
@@ -259,8 +290,8 @@ export function applyLanguages(draft: Draft, body: Body, w: Words): StepResult {
   return { problems };
 }
 
-/** How many other approvers the setup asks for. More can be written in the settings file by hand (modules/approvals/people.ts allows six). */
-export const MAX_PANEL_APPROVERS = 2;
+/** How many other approvers the setup asks for (matches modules/approvals/people.ts max of 6). */
+export const MAX_PANEL_APPROVERS = 6;
 
 /** The approvers part of a draft, from saved settings (so editing a shop shows them). */
 export function approversDraftOf(a: Settings["approvers"]): Pick<Draft, "approvers" | "twoAboveInr"> {
@@ -345,8 +376,13 @@ export function applyAccounts(draft: Draft, body: Body, template: Template, meta
     const module = chosen?.gateway ? chosen : DEFAULT_PROVIDER;
     const before = draft.payment;
     draft.payment = { module: module.id, upiId: body.upiId === undefined ? before?.upiId ?? "" : text(body.upiId, 80), payee: body.upiPayee === undefined ? before?.payee ?? "" : text(body.upiPayee, 80) };
-    if (!module.gateway) problems.push(...upiProblems(draft.payment.upiId, draft.payment.payee, w));
-    else {
+    if (!module.gateway) {
+      problems.push(...upiProblems(draft.payment.upiId, draft.payment.payee, w));
+      const check = validateUpiId(draft.payment.upiId);
+      if (!check.valid && check.error && problems.length === 0) problems.push(check.error);
+      draft.upiWarnings = check.valid && check.warnings.length > 0 ? check.warnings : undefined;
+    } else {
+      draft.upiWarnings = undefined;
       // a gateway's key, in the shape its own folder says (B71); its words come from the same place
       const setup = module.gateway.setup;
       const words = setup.words[lang];

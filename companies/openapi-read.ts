@@ -1,9 +1,10 @@
-// Reading an OpenAPI 3.x file (JSON) into the plain facts the limits draft needs: each call the API offers (method, path), the names of what a call carries
+// Reading an OpenAPI 3.x file (JSON or YAML) into the plain facts the limits draft needs: each call the API offers (method, path), the names of what a call carries
 // (path parameters, query parameters, top-level body fields, and numeric fields nested in a body), and the idempotency header if one is declared.
 //
 // It follows `$ref`s that point inside the same file and refuses to follow any other. Where it cannot read something it says so in `skipped` or in an
-// operation's `notes`; it never guesses. JSON only: YAML is a bigger parser than a limits tool should carry.
+// operation's `notes`; it never guesses. Zero external dependencies (JSON + built-in lightweight YAML parser).
 import { createHash } from "node:crypto";
+import { YamlParseError, parseYaml } from "./yaml.ts";
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type Method = (typeof METHODS)[number];
@@ -56,18 +57,24 @@ export const sha256 = (data: string | Uint8Array): string => `sha256:${createHas
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Turn the file's text into a document, or say plainly why not. */
+/** Turn the file's text (JSON or YAML) into a document, or say plainly why not. */
 export function parseOpenApi(text: string): Obj {
   let doc: unknown;
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("<")) {
+    throw new UnreadableFile("This looks like HTML/XML, not JSON or YAML, so it is not an OpenAPI file this tool can read.");
+  }
   try {
     doc = JSON.parse(text);
   } catch {
-    if (/^\s*(openapi|swagger)\s*:/mu.test(text) || /^---\s*$/mu.test(text)) {
-      throw new UnreadableFile("This looks like YAML. This tool reads JSON only (a YAML parser is more code than a limits tool should carry). Convert the file first with a converter you trust, then run this again on the .json.");
+    try {
+      doc = parseYaml(text);
+    } catch (e) {
+      const detail = e instanceof YamlParseError ? ` (${e.message})` : "";
+      throw new UnreadableFile(`This is neither valid JSON nor valid YAML${detail}, so it is not an OpenAPI file this tool can read.`);
     }
-    throw new UnreadableFile("This is not JSON, so it is not an OpenAPI file this tool can read.");
   }
-  if (!isObj(doc)) throw new UnreadableFile("The file is JSON but not an OpenAPI document (it is not an object).");
+  if (!isObj(doc)) throw new UnreadableFile("The file is not an OpenAPI document (it is not an object).");
   if (typeof doc.swagger === "string") throw new UnreadableFile(`This is a Swagger ${doc.swagger} file. This tool reads OpenAPI 3.x; convert it to 3 first.`);
   if (typeof doc.openapi !== "string" || !doc.openapi.startsWith("3.")) throw new UnreadableFile(`Not an OpenAPI 3.x file (its "openapi" field is ${JSON.stringify(doc.openapi)}).`);
   if (!isObj(doc.paths)) throw new UnreadableFile('The file has no "paths", so there are no calls to list.');

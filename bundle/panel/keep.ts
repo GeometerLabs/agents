@@ -168,7 +168,7 @@ const NAMED = ["id", "names"];
 const BOOKINGS: KeepSpec = {
   // "discounts" (E1): the deposit step's boxes write it, or leave it out when switched off (discounts.ts)
   owned: ["name", "languages", "services", "openingHours", "resources", "deposit", "cancellation", "owner", "approvers", "payment", "calendar", "discounts"],
-  lists: { services: { owned: [...NAMED, "priceInr", "durationMinutes"], names: true, shown: 4 } }, // shown = demo/personalise.ts MAX_SERVICES (test/keep.test.ts checks it)
+  lists: { services: { owned: [...NAMED, "priceInr", "durationMinutes"], names: true, shown: 12 } }, // shown = demo/personalise.ts MAX_SERVICES (test/keep.test.ts checks it)
 };
 
 /** Fees (fees.ts). Not owned, so kept: `joiningMidMonth`, a student's `joined`, `backDues` and `adult`, a student's own language, a batch's other names, the Classes block's lead minutes and file limit. */
@@ -178,7 +178,7 @@ const FEES: KeepSpec = {
   // the Classes block: the form owns the timetable and the old-dues switch; the lead minutes and the file limit stay as saved
   objects: { classes: ["timetable", "oldDuesStopLink"] },
   lists: {
-    batches: { owned: [...NAMED, "monthlyFeeInr"], names: true, shown: 6 }, // shown = fees.ts MAX_BATCHES (test/keep.test.ts checks it)
+    batches: { owned: [...NAMED, "monthlyFeeInr"], names: true, shown: 16 }, // shown = fees.ts MAX_BATCHES (test/keep.test.ts checks it)
     students: { owned: ["name", "parent", "batch"], prefer: ["language"], pair: pairStudents },
   },
 };

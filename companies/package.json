@@ -7,7 +7,9 @@
   "scripts": {
     "test": "node --test --test-concurrency=1 test/",
     "draft": "node openapi-to-spec.ts draft",
+    "accept-draft": "node accept-draft.ts",
     "build": "node openapi-to-spec.ts build",
+    "approvals-inbox": "node approvals-inbox.ts",
     "fake-api": "node examples/refunds-api/fake-api.ts"
   }
 }
