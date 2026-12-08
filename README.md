@@ -67,7 +67,7 @@ They are in [examples/](examples/README.md), one folder per domain.
 
 ## Try one in 5 minutes
 
-You need [Geometer](https://geometer.dev/docs/install) `0.1.0-alpha.2` or later and Docker running. The first six agents also check with `0.1.0-alpha.1`; the eight framework agents need `0.1.0-alpha.2`, which added their framework support.
+You need [Geometer](https://geometer.dev/docs/install) `0.1.0` or later and Docker running.
 
 ```sh
 git clone <this repository> agents && cd agents/examples/payments/refund-desk
