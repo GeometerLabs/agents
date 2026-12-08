@@ -1,5 +1,5 @@
 // Two terms modules live here:
-// 1. Software & product terms for Operators and Builders (draft-1-2026-12-08): combined common-terms.md + agents-terms.md
+// 1. Software & product terms for Operators and Builders (1.0-2026-12-08): combined common-terms.md + agents-terms.md
 //    with all [square bracket] lawyer/owner notes stripped, versioned with SHA-256, and recorded as an Ed25519-signed,
 //    hash-chained JSONL ledger inside the panel's persistent data folder (`data/terms-acceptances.jsonl`). Zero JavaScript.
 // 2. B72 (12 Nov 2026): shop terms agreed on WhatsApp by a shop owner (`createTerms`, `termsOn`), off unless
@@ -24,7 +24,7 @@ import type { Vault } from "./vault.ts";
 
 // ---- 1. Software & product terms (Operator / Builder onboarding) ------------------------------------------------------------------------
 
-export const SOFTWARE_TERMS_VERSION = "draft-1-2026-12-08";
+export const SOFTWARE_TERMS_VERSION = "1.0-2026-12-08";
 export const TERMS_ACCEPTANCE_PREFIX = "geo-terms-acceptance/1\n";
 const GENESIS_HASH = `sha256:${"0".repeat(64)}`;
 
@@ -42,7 +42,10 @@ export function stripBracketNotes(markdown: string): string {
     .trim();
 }
 
+// BEGIN GENERATED TERMS (scripts/sync-terms.py)
 const RAW_COMMON_TERMS = `# Geometer software terms
+
+Version 1.0 — effective 8 December 2026.
 
 These terms apply when you install or use Geometer software: Geometer agents, memory, trust, commerce, markets or
 quantum. Each product also has its own terms, which the setup wizard shows after these. Please read both. Where a
@@ -170,6 +173,8 @@ Our grievance officer is Naval Tharun, at the same addresses. We reply within 30
 
 const RAW_AGENTS_TERMS = `# Geometer agents: product terms
 
+Version 1.0 — effective 8 December 2026.
+
 These terms add to the Geometer software terms. They cover the software you set up shops with: the Operator panel, the
 server bundle a builder installs, the Guard container image and the Geometer app. Running a shop live is also a paid
 service, and the Terms of service at geometer.dev/terms, the privacy policy at geometer.dev/privacy and the prices at
@@ -216,7 +221,8 @@ agent at any time with the stop button.
 - Each running shop sends a short status every minute: whether its agent and Guard are up, and counts such as steps and
   errors. It never contains phone numbers, email addresses or message text. We use it to send alerts and to count shops
   for billing.
-- A builder's server renews its signed licence with us.
+- A builder's server renews its signed licence with us by sending its licence ID, plan, software version and active
+  shop count. It never sends shop customer messages, phone numbers or payment keys.
 - For shops on Geometer's Operator server, we hold the shop's data on the shop's behalf and use it only to run the
   shop's agent.
 
@@ -240,6 +246,7 @@ A builder pays a monthly licence for each live client business. An Operator pays
 or client business counts for a month when its agent ran live on 15 or more days of that month. The prices are on
 geometer.dev/pricing. A late payment never switches a shop off without warning, and never blocks money owed to a shop's
 customer. The steps are in the Terms of service at geometer.dev/terms.`;
+// END GENERATED TERMS (scripts/sync-terms.py)
 
 export const COMMON_TERMS_TEXT = stripBracketNotes(RAW_COMMON_TERMS);
 export const AGENTS_TERMS_TEXT = stripBracketNotes(RAW_AGENTS_TERMS);

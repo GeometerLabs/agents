@@ -264,7 +264,7 @@ export function connectCommand(o: ConnectOptions): ConnectResult {
     const remoteEntry = remoteHttpEntry(target, remoteUrl);
     const snippet = mergeMcpConfig({}, target, entryName, remoteEntry);
     const nameFlag = o.entryName?.trim() ? ` --name ${o.entryName.trim()}` : "";
-    const laptopCommand = `node bundle/geometer.ts connect ${target} --url ${remoteUrl}${nameFlag}`;
+    const laptopCommand = `geometer connect ${target} --url ${remoteUrl}${nameFlag}`;
     const reason = ssh && o.serverDir
       ? "SSH session and --server detected"
       : ssh

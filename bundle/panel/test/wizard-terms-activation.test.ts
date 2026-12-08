@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AGENTS_TERMS_TEXT,
   COMMON_TERMS_TEXT,
@@ -24,20 +25,42 @@ import {
 import { NOW, accountIdOf, boot } from "./helpers.ts";
 import { STEP1, STEP2, STEP3, STEP4, setUp } from "./flow.ts";
 
-test("rendered terms text strips all [square bracket] lawyer/owner notes cleanly and matches docs/legal/terms source", () => {
-  assert.equal(SOFTWARE_TERMS_VERSION, "draft-1-2026-12-08");
+test("rendered terms text is finalized v1.0, has zero draft/bracket notes, and matches docs/legal/terms byte-for-byte (fail-closed)", () => {
+  assert.equal(SOFTWARE_TERMS_VERSION, "1.0-2026-12-08");
   assert.match(SOFTWARE_TERMS_SHA256, /^[0-9a-f]{64}$/u);
   assert.ok(!SOFTWARE_TERMS_TEXT.includes("[") && !SOFTWARE_TERMS_TEXT.includes("]"), "no square-bracket notes remain");
+  assert.doesNotMatch(SOFTWARE_TERMS_TEXT, /Draft\s*—\s*pending legal review|pending legal review/iu, "no draft review text in finalized terms");
   assert.ok(COMMON_TERMS_TEXT.includes("# Geometer software terms"));
+  assert.ok(COMMON_TERMS_TEXT.includes("Version 1.0 — effective 8 December 2026."));
   assert.ok(AGENTS_TERMS_TEXT.includes("# Geometer agents: product terms"));
+  assert.ok(AGENTS_TERMS_TEXT.includes("Version 1.0 — effective 8 December 2026."));
 
-  // Cross-check verbatim against the read-only legal markdown files in the monorepo when present
-  const commonPath = new URL("../../../../docs/legal/terms/common-terms.md", import.meta.url).pathname;
-  const agentsPath = new URL("../../../../docs/legal/terms/agents-terms.md", import.meta.url).pathname;
-  if (existsSync(commonPath) && existsSync(agentsPath)) {
-    assert.equal(COMMON_TERMS_TEXT, stripBracketNotes(readFileSync(commonPath, "utf8")));
-    assert.equal(AGENTS_TERMS_TEXT, stripBracketNotes(readFileSync(agentsPath, "utf8")));
+  const termsSource = readFileSync(fileURLToPath(new URL("../terms.ts", import.meta.url)), "utf8");
+  const wizardSource = readFileSync(fileURLToPath(new URL("../views-wizard.ts", import.meta.url)), "utf8");
+  assert.doesNotMatch(termsSource, /Draft\s*—\s*pending legal review|pending legal review/iu);
+  assert.doesNotMatch(wizardSource, /Draft\s*—\s*pending legal review|pending legal review/iu);
+
+  // Fail-closed parity check against canonical ../docs/legal/terms/{common-terms.md,agents-terms.md}.
+  // Fails unless GEOMETER_ALLOW_MISSING_LEGAL_DOCS=1 is explicitly set for standalone checkouts.
+  const docsDir = process.env.GEOMETER_LEGAL_TERMS_DIR?.trim()
+    || fileURLToPath(new URL("../../../../docs/legal/terms", import.meta.url));
+  const commonPath = join(docsDir, "common-terms.md");
+  const agentsPath = join(docsDir, "agents-terms.md");
+  const hasCanonicalDocs = existsSync(commonPath) && existsSync(agentsPath);
+  if (!hasCanonicalDocs) {
+    if (process.env.GEOMETER_ALLOW_MISSING_LEGAL_DOCS === "1") return;
+    assert.fail(
+      `Canonical legal docs missing at ${docsDir} (common-terms.md, agents-terms.md). ` +
+      "Run from the monorepo checkout or set GEOMETER_ALLOW_MISSING_LEGAL_DOCS=1 explicitly to opt out.",
+    );
   }
+  const commonDisk = readFileSync(commonPath, "utf8").replace(/\r\n/gu, "\n").trim();
+  const agentsDisk = readFileSync(agentsPath, "utf8").replace(/\r\n/gu, "\n").trim();
+  assert.equal(COMMON_TERMS_TEXT, commonDisk);
+  assert.equal(AGENTS_TERMS_TEXT, agentsDisk);
+  assert.equal(COMMON_TERMS_TEXT, stripBracketNotes(commonDisk));
+  assert.equal(AGENTS_TERMS_TEXT, stripBracketNotes(agentsDisk));
+  assert.equal(SOFTWARE_TERMS_TEXT, `${commonDisk}\n\n---\n\n${agentsDisk}`);
 });
 
 test("5-step onboarding wizard gates shop creation until Terms are accepted, records Ed25519-signed hash-chained ledger, and never blocks stops/inbox/exports", async () => {
@@ -91,7 +114,7 @@ test("5-step onboarding wizard gates shop creation until Terms are accepted, rec
 
     const dl = await divya.get("/terms/download");
     assert.equal(dl.status, 200);
-    assert.match(dl.headers.get("content-disposition") ?? "", /geometer-agents-terms-draft-1-2026-12-08\.txt/u);
+    assert.match(dl.headers.get("content-disposition") ?? "", /geometer-agents-terms-1\.0-2026-12-08\.txt/u);
     assert.ok(dl.text.includes(SOFTWARE_TERMS_SHA256));
     assert.ok(!dl.text.includes("[Draft 1"));
 
@@ -137,7 +160,7 @@ test("5-step onboarding wizard gates shop creation until Terms are accepted, rec
 test("when terms_sha256 changes, re-acceptance is required before creating/saving a shop while stops remain unblocked", async () => {
   const b = await boot({ publicUrl: "https://shops.example.test" });
   try {
-    const arjun = await b.account("arjun", "builder", "en"); // accepted draft-1-2026-12-08
+    const arjun = await b.account("arjun", "builder", "en"); // accepted 1.0-2026-12-08
     assert.equal((await arjun.get("/setup")).status, 200);
   } finally {
     await b.close();
@@ -145,7 +168,7 @@ test("when terms_sha256 changes, re-acceptance is required before creating/savin
 
   // Restart a panel on the same serverDir with updated terms text (new terms_sha256)
   const b2 = await boot({
-    termsOverride: { version: "draft-2-2026-12-20", text: "# Updated terms\n\nNew clause for testing SHA-256 change." },
+    termsOverride: { version: "2.0-2026-12-20", text: "# Updated terms\n\nNew clause for testing SHA-256 change." },
   });
   try {
     // Copy the old ledger from a fresh acceptance of v1 to test version change cleanly on b2
@@ -160,7 +183,7 @@ test("when terms_sha256 changes, re-acceptance is required before creating/savin
     assert.equal((await arjun.get("/setup")).status, 200);
     const v = verifyTermsAcceptanceLog(join(b2.dir, "panel", "data", "terms-acceptances.jsonl"));
     assert.equal(v.ok, true);
-    assert.equal(v.records[0].terms_version, "draft-2-2026-12-20");
+    assert.equal(v.records[0].terms_version, "2.0-2026-12-20");
   } finally {
     await b2.close();
   }

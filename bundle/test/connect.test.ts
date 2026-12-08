@@ -160,7 +160,7 @@ test("on a server (--server or SSH_CONNECTION/SSH_TTY without --allow-server-wri
     });
     assert.equal(res1.written, false);
     assert.equal(res1.refusedServerWrite, true);
-    assert.equal(res1.laptopCommand, "node bundle/geometer.ts connect claude --url https://shops.example.test/s/glow-salon/mcp");
+    assert.equal(res1.laptopCommand, "geometer connect claude --url https://shops.example.test/s/glow-salon/mcp");
     const out1 = serverLogs.join("\n");
     assert.match(out1, /Refused to edit MCP config on this server/u);
     assert.ok(out1.includes(res1.laptopCommand!));
@@ -179,7 +179,7 @@ test("on a server (--server or SSH_CONNECTION/SSH_TTY without --allow-server-wri
     });
     assert.equal(resSingle.written, false);
     assert.equal(resSingle.refusedServerWrite, true);
-    assert.equal(resSingle.laptopCommand, "node bundle/geometer.ts connect vscode --url https://shops.example.test/s/glow-salon/mcp");
+    assert.equal(resSingle.laptopCommand, "geometer connect vscode --url https://shops.example.test/s/glow-salon/mcp");
     assert.deepEqual(resSingle.merged, { servers: { "geometer-glow-salon": { type: "http", url: "https://shops.example.test/s/glow-salon/mcp" } } });
     assert.equal(existsSync(join(homeDir, ".vscode", "mcp.json")), false);
 
@@ -195,7 +195,7 @@ test("on a server (--server or SSH_CONNECTION/SSH_TTY without --allow-server-wri
     });
     assert.equal(resSsh.written, false);
     assert.equal(resSsh.refusedServerWrite, true);
-    assert.equal(resSsh.laptopCommand, "node bundle/geometer.ts connect cursor --url https://shops.example.test/s/glow-salon/mcp");
+    assert.equal(resSsh.laptopCommand, "geometer connect cursor --url https://shops.example.test/s/glow-salon/mcp");
     assert.match(sshLogs.join("\n"), /SSH session detected/u);
     assert.equal(existsSync(join(homeDir, ".cursor", "mcp.json")), false);
 
@@ -284,7 +284,7 @@ test("assertNoSecretsInMcpConfig blocks provider keys and admin tokens, and CLI 
     const code3 = await cliMain(["connect", "claude", "--server", serverDir, "--shop", "glow-salon", "--config", vpsCfg], { log: (l) => vpsOut.push(l) });
     assert.equal(code3, 0);
     assert.equal(existsSync(vpsCfg), false);
-    assert.ok(vpsOut.join("\n").includes("node bundle/geometer.ts connect claude --url https://shops.example.test/s/glow-salon/mcp"));
+    assert.ok(vpsOut.join("\n").includes("geometer connect claude --url https://shops.example.test/s/glow-salon/mcp"));
   } finally {
     rmSync(workDir, { recursive: true, force: true });
     rmSync(serverDir, { recursive: true, force: true });
