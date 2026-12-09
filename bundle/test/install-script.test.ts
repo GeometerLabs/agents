@@ -229,7 +229,7 @@ test("ports 80 and 443 must be free or this server's own Caddy's; the domain sho
 });
 
 test("a Guard image file is loaded only when its sha256 is the one release.json pins for this CPU", async () => {
-  const s = sandbox({ docker: 'case "$1" in image) [ -n "${HAVE_IMAGE:-}" ];; load) echo "Loaded image: geo-guard:0.1.0-alpha.3";; esac' });
+  const s = sandbox({ docker: 'case "$1" in image) [ -n "${HAVE_IMAGE:-}" ];; load) echo "Loaded image: geo-guard:0.1.0";; esac' });
   try {
     const file = join(s.root, "guard.tar"); writeFileSync(file, "a pretend image");
     // the file cases run on a pin with no registry: with one, install.sh pulls by digest and never reads a file (checked last, below)
@@ -398,7 +398,7 @@ test("a whole dry run says each step and changes nothing: no root command, no se
     });
     assert.equal(r.code, 0, r.out);
     for (const said of [/Dry run: each step is printed, nothing is changed, and no code is sent/u, /NOT A RELEASE/u, /What the install will do/u, /no pairing: the panel starts, but no alerts from outside and no licence lease/u,
-      /would run: env GEOMETER_SERVER=.*geometer-server .*bundle\/geometer\.ts init .*geometer-server --domain localhost --reviewed-by builder@.* --guard-image geo-guard:0\.1\.0-alpha\.3 --panel --http-port 8080 --https-port 8443 --licence-key (ab){32}/u,
+      /would run: env GEOMETER_SERVER=.*geometer-server .*bundle\/geometer\.ts init .*geometer-server --domain localhost --reviewed-by builder@.* --guard-image geo-guard:0\.1\.0 --panel --http-port 8080 --https-port 8443 --licence-key (ab){32}/u,
       /Building the shop programs \(Go\)/u, /would run: .*bundle\/geometer\.ts go-build/u, /would run: .*bundle\/geometer\.ts up/u, /Left for the panel's first run/u, /Not paired: nobody outside hears if this server goes down/u]) assert.match(r.out, said);
     assert.ok(!s.calls().some((c) => c.startsWith("sudo")), `no root command: ${s.calls().filter((c) => c.startsWith("sudo")).join("; ")}`);
     assert.ok(!existsSync(join(s.root, "home", "geometer-server")), "no server folder");
