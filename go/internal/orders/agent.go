@@ -243,7 +243,11 @@ func (a *Agent) Tick() error {
 	}
 	a.noteLicence()
 	a.reconcileStock()
-	return a.finish(nil, a.onTick())
+	err := a.onTick()
+	if err == nil {
+		a.maybeSendBatchSheetDigest()
+	}
+	return a.finish(nil, err)
 }
 
 // finish is core.ts step's decision after the agent returned (thrown is what it returned): keep waiting, end the task, give up quietly, or go on and save. The watch and the

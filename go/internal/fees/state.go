@@ -226,14 +226,17 @@ type Store struct {
 	NextRequest  int64
 	StartedAtMs  *int64
 	// the optional blocks, kept whole until a step types them (nil: left out)
-	Upi, ParentLinks, Confirmations, Classes, Channel, Credit json.RawMessage
-	Unknown                                                   []runtime.Member
-	upi                                                       *ownermarked.State
-	links                                                     *keyed[ParentLink]
-	confirmations                                             *keyed[Confirmation]
-	channel                                                   *runtime.ChannelState
-	classes                                                   *ClassesState
-	credit                                                    *CreditState
+	Upi, ParentLinks, Confirmations, Classes, Channel, Credit, Invoices, Enrolments, Fund json.RawMessage
+	Unknown                                                                               []runtime.Member
+	upi                                                                                   *ownermarked.State
+	links                                                                                 *keyed[ParentLink]
+	confirmations                                                                         *keyed[Confirmation]
+	channel                                                                               *runtime.ChannelState
+	classes                                                                               *ClassesState
+	credit                                                                                *CreditState
+	invoices                                                                              *InvoicesState
+	enrolments                                                                            *EnrolmentsState
+	fund                                                                                  *FundState
 }
 
 // NewStore is due.ts createStore.
@@ -437,7 +440,7 @@ func ParseStore(ms []runtime.Member) (*Store, error) {
 				n := int64(*f)
 				s.StartedAtMs = &n
 			}
-		case "upi", "parentLinks", "confirmations", "classes", "channel", "credit":
+		case "upi", "parentLinks", "confirmations", "classes", "channel", "credit", "invoices", "enrolments", "fund":
 			if !isJSONObject(m.Raw) {
 				continue
 			}
@@ -453,6 +456,12 @@ func ParseStore(ms []runtime.Member) (*Store, error) {
 				s.Classes = raw
 			case "credit":
 				s.Credit = raw
+			case "invoices":
+				s.Invoices = raw
+			case "enrolments":
+				s.Enrolments = raw
+			case "fund":
+				s.Fund = raw
 			default:
 				s.Channel = raw
 			}
@@ -781,6 +790,27 @@ func (s *Store) Members() ([]runtime.Member, error) {
 		}
 		s.Credit = raw
 	}
+	if s.invoices != nil {
+		raw, err := json.Marshal(s.invoices)
+		if err != nil {
+			return nil, err
+		}
+		s.Invoices = raw
+	}
+	if s.enrolments != nil {
+		raw, err := json.Marshal(s.enrolments)
+		if err != nil {
+			return nil, err
+		}
+		s.Enrolments = raw
+	}
+	if s.fund != nil {
+		raw, err := json.Marshal(s.fund)
+		if err != nil {
+			return nil, err
+		}
+		s.Fund = raw
+	}
 	var started json.RawMessage
 	if s.StartedAtMs != nil {
 		started = json.RawMessage(strconv.FormatInt(*s.StartedAtMs, 10))
@@ -801,6 +831,15 @@ func (s *Store) Members() ([]runtime.Member, error) {
 		{Name: "classes", Raw: s.Classes},
 		{Name: "channel", Raw: s.Channel},
 		{Name: "credit", Raw: s.Credit},
+	}
+	if s.Invoices != nil {
+		out = append(out, runtime.Member{Name: "invoices", Raw: s.Invoices})
+	}
+	if s.Enrolments != nil {
+		out = append(out, runtime.Member{Name: "enrolments", Raw: s.Enrolments})
+	}
+	if s.Fund != nil {
+		out = append(out, runtime.Member{Name: "fund", Raw: s.Fund})
 	}
 	return append(out, s.Unknown...), nil
 }

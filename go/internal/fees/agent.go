@@ -206,7 +206,10 @@ func (a *Agent) Handle(ev map[string]any) error {
 
 func (a *Agent) handle(ev map[string]any) error {
 	kind, _ := ev["kind"].(string)
-	a.creditOpen() // the credit book: the settings' people are in the book before any word about them is read (a no-op without it)
+	a.creditOpen()     // the credit book: the settings' people are in the book before any word about them is read (a no-op without it)
+	a.invoicesOpen()   // W1.1 invoices: seed any initial invoices once (no-op without invoices block)
+	a.enrolmentsOpen() // W2.2 enrolments: initialize enrolment desk state (no-op without enrolments block)
+	a.fundOpen()       // W3.1 fund book: initialize append-only fund ledger (no-op without fund block)
 	switch kind {
 	case "recovery":
 		return a.onRecovery(ev)

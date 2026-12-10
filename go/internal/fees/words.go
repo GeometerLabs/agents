@@ -480,6 +480,12 @@ func TemplateNames() []string {
 			names = append(names, t.Name)
 		}
 	}
+	for _, extra := range []string{invMetaReminder, invMetaOwnerNotice, invMetaBuyerNotice, enrolMetaWelcome, enrolMetaNotice, fundMetaStatement, fundMetaNotice} {
+		if !seen[extra] {
+			seen[extra] = true
+			names = append(names, extra)
+		}
+	}
 	return names
 }
 

@@ -48,7 +48,30 @@ func (a *Agent) onMessage(m messaging.InboundMessage) error {
 	if m.From == a.owner() {
 		return a.onOwnerMessage(m)
 	}
+	// W3.1 fund book: listed committee approvers can approve/deny expenses or log entries (including bill photos).
+	if a.fund() && a.isFundApprover(m.From) {
+		taken, err := a.fundApproverMessage(m)
+		if err != nil || taken {
+			return err
+		}
+	}
 	if m.Image {
+		if a.invoices() {
+			if !a.store.Customer(m.From).OptedOut {
+				if taken, err := a.invoicesBuyerMessage(m, intent{Kind: "paid"}); err != nil || taken {
+					return err
+				}
+			}
+			return nil
+		}
+		if a.enrolments() {
+			if !a.store.Customer(m.From).OptedOut {
+				if taken, err := a.enrolmentsLearnerMessage(m, intent{Kind: "paid"}); err != nil || taken {
+					return err
+				}
+			}
+			return nil
+		}
 		return a.onPicture(m)
 	}
 	phone := m.From
@@ -96,6 +119,15 @@ func (a *Agent) onMessage(m messaging.InboundMessage) error {
 	}
 	// the credit book: someone in the book who has not said yes gets nothing about their account; their yes or no to the first question is read here (credit.go)
 	if taken, err := a.creditCustomer(phone, in); err != nil || taken {
+		return err
+	}
+	if taken, err := a.invoicesBuyerMessage(m, in); err != nil || taken {
+		return err
+	}
+	if taken, err := a.enrolmentsLearnerMessage(m, in); err != nil || taken {
+		return err
+	}
+	if taken, err := a.fundMemberMessage(m, in); err != nil || taken {
 		return err
 	}
 	// 25 Nov 2026: a conversation that holds no fee (and no account in the credit book) names one (a reference, a receipt, a payment id); the word form ("fee 3") only when
@@ -618,11 +650,27 @@ func (a *Agent) onOwnerMessage(m messaging.InboundMessage) error {
 			return a.onOwnerMark(reply, m)
 		}
 	}
+	// W3.1 fund book: owner/treasurer commands including bill-photo expenses must run before m.Image short-circuits.
+	if a.fund() && !isRelayReply(m) {
+		if taken, err := a.fundOwnerMessage(m); err != nil || taken {
+			return err
+		}
+	}
 	if m.Image || isRelayReply(m) {
 		return nil
 	}
 	if a.ownerFixedWords(m) { // "move K7M2QX" and the shop terms (agent_handover.go)
 		return nil
+	}
+	if a.invoices() && !ownerCommand.MatchString(m.Text) {
+		if taken, err := a.invoicesOwnerMessage(m); err != nil || taken {
+			return err
+		}
+	}
+	if a.enrolments() && !ownerCommand.MatchString(m.Text) {
+		if taken, err := a.enrolmentsOwnerMessage(m); err != nil || taken {
+			return err
+		}
 	}
 	// the credit book's words ("Ramesh owes 2,400", the Ask button), by rules alone and before the assistant, so a customer's number never reaches a model (credit.go)
 	if a.credit() && !ownerCommand.MatchString(m.Text) {

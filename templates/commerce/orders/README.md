@@ -61,6 +61,16 @@ How it works: [go/internal/orders/Explanation.md](../../../go/internal/orders/Ex
 
 A message for each thing that needs them: a new order (what to prepare, for when, the total, what to collect, the address), an order above their approval line ("approve o-3"), a cancellation, a late cancellation to decide, a UPI payment to look for (with a code and a Received button), a refund to send, a customer who asked to talk. The monthly report, on WhatsApp on the 1st, and a page behind a link.
 
+## Bakery & kitchen production sheet (next-day batch sheet)
+
+Home bakers, cloud kitchens and caterers get a read-only daily production and pickup sheet projected directly from confirmed orders (no second ledger):
+
+- **Confirmed vs pending separation.** Only confirmed/deposit-paid orders (or active holds when `"advance": {"mode": "none"}`) enter the confirmed baking totals and chronological pickup/delivery schedule. Unpaid or unapproved advance orders appear in a separate **Pending advance (do not bake yet)** section; cancelled orders disappear immediately on the next read.
+- **Aggregated totals & verbatim notes.** Confirmed orders are aggregated by `(item, variant)` → total quantity and sorted chronologically by slot start time with order reference, customer name, item/variant/quantity, payment state (`Paid in full` vs `Advance paid ₹… · Balance ₹…`), and custom notes / cake inscriptions / substitutions copied verbatim from the order record (never paraphrased by an LLM).
+- **Owner WhatsApp commands (in `en`, `hi`, `ml`, `kn`).** Send `"tomorrow"`, `"kal"`, or `"batch"` for tomorrow's production sheet, `"today"` or `"aaj"` for today's remaining pickups, or `"batch YYYY-MM-DD"` (e.g. `"batch 2026-12-14"`) for any specific date.
+- **Optional evening digest.** Add `"batchSheet": {"sendAtHour": 20}` to `settings.json` (see [sweet-crumb-bakery.example.json](settings/sweet-crumb-bakery.example.json)) to send tomorrow's sheet automatically once each evening at or after that hour in the shop's timezone, skipped if there are zero orders and persisted across restarts so it fires at most once per date.
+- **Tests:** Go unit tests in `go/internal/orders/batch_sheet_test.go` and end-to-end binary test in `node --test templates/commerce/orders/test/batch-sheet.test.ts`.
+
 ## The shop's page, the ordering API, MCP and the owner's page (item 11h)
 
 A customer can order without WhatsApp at `https://<server>/s/<shop>/` (or the shop's address on the pages domain): choose a day, the items (the shop's own prices, and how
@@ -100,7 +110,7 @@ They are pure functions (`src/limits.ts`). Stock and the day's count are **worke
 
 ## Settings
 
-A shop is a JSON file ([annapurna-tiffins.example.json](settings/annapurna-tiffins.example.json), [annapurna-tiffins-razorpay.example.json](settings/annapurna-tiffins-razorpay.example.json), [sweet-crumbs.example.json](settings/sweet-crumbs.example.json)); the agent says in plain words what is wrong with it.
+A shop is a JSON file ([annapurna-tiffins.example.json](settings/annapurna-tiffins.example.json), [annapurna-tiffins-razorpay.example.json](settings/annapurna-tiffins-razorpay.example.json), [sweet-crumbs.example.json](settings/sweet-crumbs.example.json), [sweet-crumb-bakery.example.json](settings/sweet-crumb-bakery.example.json)); the agent says in plain words what is wrong with it.
 
 | Setting | What it is |
 | --- | --- |
@@ -116,6 +126,7 @@ A shop is a JSON file ([annapurna-tiffins.example.json](settings/annapurna-tiffi
 | `payment` | `{"module": "upi", "upi": {"id", "payee"}}` (the default) or `{"module": "razorpay"}` |
 | `owner` | WhatsApp number, language, `approveOverInr` (an order above it waits for the owner; 0 is never) |
 | `discounts` | Optional (E1, the discount authority, 24 Nov 2026): `{"capPercent": 10, "capInr": 100, "floors": {"veg-thali": 100}}`. The price a customer names is for one of the order's first item; the discount is on that line (quantity included), never below the item's floor; the agent agrees alone within the cap (the percentage of the line rounded down to a whole rupee, or the rupees, the lower wins); above it the owner gets a card with the item, quantity, prices and total and answers `approve o-3 K7M2QX` (the order AND the card's code); a changed order is decided again with a new card. The order's total, its advance and its payment link follow the agreed total. **Left out: every price below the menu is refused, as before.** The caps are limits the owner can tighten from the assistant and loosen only behind the passkey page |
+| `batchSheet` | Optional evening production sheet digest: `{"sendAtHour": 20}` (whole hour `0`–`23` in the shop's timezone; optional `"enabled": true|false`). Sends tomorrow's production sheet once per date when there is at least one order, surviving restarts. Manual owner commands (`tomorrow`, `kal`, `batch`, `today`, `aaj`, `batch YYYY-MM-DD`) work even when left out |
 
 ## Languages
 

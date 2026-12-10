@@ -492,8 +492,17 @@ func (a *Agent) onTick() error {
 	if a.credit() {
 		a.creditTick() // the settings' people opened once, and each account with a yes given its next reminder (credit.go)
 	}
+	if a.invoices() {
+		a.invoicesTick()
+	}
+	if a.enrolments() {
+		a.enrolmentsTick()
+	}
+	if a.fund() {
+		a.fundTick()
+	}
 	for _, d := range append([]*Due(nil), a.store.Dues...) {
-		if d.State != Open {
+		if d.State != Open || isInvoice(d) {
 			continue
 		}
 		if !working {

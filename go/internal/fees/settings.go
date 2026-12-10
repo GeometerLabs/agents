@@ -85,9 +85,13 @@ type Settings struct {
 	// Approvers and Assistant are the blocks as the shared readers hand them back, checked; nil when left out.
 	Approvers map[string]any
 	Assistant map[string]any
-	Classes   *Classes
+	Classes *Classes
 	// Credit is the credit book (credit_settings.go); nil: the centre is exactly the Fees centre it was, and no credit code runs for it.
 	Credit *CreditBook
+	// Invoices, Enrolments, and Fund are the Wave 1–3 modes on the Fees runtime; nil when unused.
+	Invoices   *InvoicesSettings
+	Enrolments *EnrolmentsSettings
+	Fund       *FundSettings
 }
 
 // OwnerMarked: a UPI centre, whose owner marks payments received (B33).
@@ -117,6 +121,19 @@ func BatchName(b *Batch, lang string) string {
 func (s *Settings) HighestDueInr() int64 {
 	if s.Credit != nil {
 		return s.Credit.MaxPerPersonInr
+	}
+	if s.Invoices != nil {
+		return s.Invoices.MaxInvoiceInr
+	}
+	if s.Enrolments != nil {
+		var most int64
+		for _, c := range s.Enrolments.Cohorts {
+			most = max(most, c.PriceInr)
+		}
+		return most
+	}
+	if s.Fund != nil {
+		return max(s.Fund.DualApproveOverInr, int64(1000))
 	}
 	var most int64
 	for _, b := range s.Batches {
@@ -191,8 +208,31 @@ func whole(r *bookings.SettingsReader, v any, label string, minV, maxV int64, wh
 func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 	r := bookings.NewSettingsReader(raw)
 	s := &Settings{JoiningMidMonth: "usual"}
-	r.UnknownKeys(in, "", []string{"name", "address", "timezone", "languages", "batches", "students", "due", "joiningMidMonth", "lateFeeInr", "reminders", "partPayments", "waiver", "refund", "payment", "owner", "approvers", "assistant", "classes", "creditBook"}, "the settings")
+	allowedTop := []string{"name", "address", "timezone", "languages", "batches", "students", "due", "joiningMidMonth", "lateFeeInr", "reminders", "partPayments", "waiver", "refund", "payment", "owner", "approvers", "assistant", "classes", "creditBook"}
+	hasInv := hasKey(in, "invoices")
+	hasEnrol := hasKey(in, "enrolments")
+	hasFund := hasKey(in, "fund")
+	if hasInv {
+		allowedTop = append(allowedTop, "invoices")
+	}
+	if hasEnrol {
+		allowedTop = append(allowedTop, "enrolments")
+	}
+	if hasFund {
+		allowedTop = append(allowedTop, "fund")
+	}
+	r.UnknownKeys(in, "", allowedTop, "the settings")
 	credit := hasKey(in, "creditBook") // settings.ts `input.creditBook !== undefined`: no batches, no students, no due day to ask for
+	modeCount := 0
+	for _, on := range []bool{credit, hasInv, hasEnrol, hasFund} {
+		if on {
+			modeCount++
+		}
+	}
+	if modeCount > 1 {
+		r.Add(`Choose only one mode block ("creditBook", "invoices", "enrolments", or "fund") per shop settings file.`)
+	}
+	special := modeCount > 0
 	name, ok := in["name"].(string)
 	if !ok || language.TrimJS(name) == "" {
 		r.Add(`Add the centre's name ("name").`)
@@ -216,12 +256,12 @@ func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 		s.Timezone, s.Loc = tz, loc
 	}
 	s.Languages = readLanguages(r, in["languages"])
-	if !credit {
+	if !special {
 		s.Batches = readBatches(r, in["batches"], s.Languages)
 	}
 	ownerOK := readOwner(r, in["owner"], s)
 	_ = ownerOK
-	if !credit {
+	if !special {
 		s.Students = readStudents(r, in["students"], s.Batches, s.Languages, s.Owner.Whatsapp)
 	}
 	if j, given := in["joiningMidMonth"]; given && j != nil {
@@ -242,7 +282,7 @@ func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 			cheapest = b.MonthlyFeeInr
 		}
 	}
-	if credit && !hasKey(in, "due") {
+	if special && !hasKey(in, "due") {
 		s.Due.Day, s.Due.GraceDays = 1, 0
 	} else {
 		readDue(r, in["due"], s)
@@ -283,10 +323,13 @@ func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 		}
 	}
 	s.Assistant = r.Assistant(in["assistant"], hasKey(in, "assistant"), "/assistant")
-	if !credit {
+	if !special {
 		s.Classes = readClasses(r, in["classes"], hasKey(in, "classes"), s.Batches)
 	}
 	s.Credit = readCreditBook(r, in, s.Languages, s.Owner.Whatsapp)
+	s.Invoices = readInvoices(r, in, s.Languages, s.Owner.Whatsapp, s.Name)
+	s.Enrolments = readEnrolments(r, in)
+	s.Fund = readFund(r, in, s.Languages, s.Owner.Whatsapp, s.Name)
 	return s, r.Errors()
 }
 

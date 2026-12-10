@@ -6,6 +6,7 @@ package fees
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -58,6 +59,24 @@ type sayOpts struct {
 	// 25 Nov 2026: a fee named from another number (its reference, and who asked) and a UPI refund's payment (the day it was marked and the note it carried)
 	dueRef, askerPhone, upiNote string
 	paidAtMs                    *int64
+	// Wave 1-3 modes (invoices, enrolments, fund): deterministic Go-rendered messages and gate identifiers.
+	direct       *directMsg
+	invID        string
+	invBatchID   string
+	enrolID      string
+	enrolBatchID string
+	fundEntryID  string
+}
+
+type directMsg struct {
+	Text         string
+	MetaTemplate string
+	Check        language.Facts
+}
+
+type directFacts struct {
+	*MessageFacts
+	direct *directMsg
 }
 
 type sayExtra struct {
@@ -114,6 +133,53 @@ func (a *Agent) tellOwner(d *Due, phone, template string, o sayOpts) bool {
 func (a *Agent) sayOwner(template string, o sayOpts) bool {
 	went, err := a.say.Say(a.ctx, a.args(nil, a.owner(), "owner", []string{template}, o))
 	return err == nil && went
+}
+
+// sayDirectCustomer sends a deterministic Go-rendered message to a customer through the full Say pipeline (gates, opt-out, record check, WhatsApp stand-in).
+func (a *Agent) sayDirectCustomer(d *Due, phone, templateID, metaTemplate, text string, check language.Facts, o sayOpts) bool {
+	o.direct = &directMsg{Text: text, MetaTemplate: metaTemplate, Check: check}
+	went, err := a.say.Say(a.ctx, a.args(d, phone, "customer", []string{templateID}, o))
+	return err == nil && went
+}
+
+// sayDirectOwner sends a deterministic Go-rendered message to the owner through the full Say pipeline.
+func (a *Agent) sayDirectOwner(d *Due, aboutPhone, templateID, metaTemplate, text string, check language.Facts, off *offer) bool {
+	o := sayOpts{direct: &directMsg{Text: text, MetaTemplate: metaTemplate, Check: check}, offer: off}
+	went, err := a.say.Say(a.ctx, a.args(d, aboutPhone, "owner", []string{templateID}, o))
+	return err == nil && went
+}
+
+func sanitizeTemplateParam(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " | ")
+	s = strings.ReplaceAll(s, "\n", " | ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	for strings.Contains(s, "    ") {
+		s = strings.ReplaceAll(s, "    ", " ")
+	}
+	return strings.TrimSpace(s)
+}
+
+var directIntRe = regexp.MustCompile(`\b\d+\b`)
+
+func checkDirectMessage(text string, check language.Facts) messaging.Decision {
+	// Deterministic Go-rendered messages: strictly verify every currency amount against check.AmountsInr
+	// and every URL/UPI link against check.Links, while permitting bare non-money counts in the template.
+	f := check
+	seen := map[float64]bool{}
+	for _, c := range f.Counts {
+		seen[c] = true
+	}
+	for _, m := range directIntRe.FindAllString(text, -1) {
+		if n, err := strconv.ParseFloat(m, 64); err == nil && !seen[n] {
+			seen[n] = true
+			f.Counts = append(f.Counts, n)
+		}
+	}
+	problems := language.CheckText(text, f)
+	if len(problems) == 0 {
+		return messaging.Decision{RuleID: "message-matches-record", Verdict: "allow", Reason: "Every amount, date, and link in the message matches the record."}
+	}
+	return messaging.Decision{RuleID: "message-matches-record", Verdict: "block", Reason: "The message does not match the record. " + strings.Join(problems, " ")}
 }
 
 // factsFor is due.ts factsFor with agent.ts's extras.
@@ -237,12 +303,23 @@ var stoppedGate = Decision{RuleID: "subscription_suspended", Verdict: "block", R
 type voice struct{}
 
 func (voice) Render(id string, facts any) (string, error) {
+	if df, ok := facts.(*directFacts); ok {
+		return df.direct.Text, nil
+	}
 	if t, ok := renderTalk(id, facts); ok {
 		return t, nil
 	}
 	return Render(id, factsOf(facts))
 }
 func (voice) TemplateMessage(t messaging.TemplateArgs) (messaging.TemplateMessage, error) {
+	if df, ok := t.Facts.(*directFacts); ok && df.direct.MetaTemplate != "" {
+		return messaging.TemplateMessage{
+			Name:       df.direct.MetaTemplate,
+			Language:   t.Language,
+			Text:       t.Text,
+			Parameters: []string{sanitizeTemplateParam(t.Text)},
+		}, nil
+	}
 	f, ok := t.Facts.(*MessageFacts)
 	if tf, isTalk := t.Facts.(*talkFacts); isTalk {
 		f, ok = tf.MessageFacts, true
@@ -257,6 +334,9 @@ func (voice) GenericNames() messaging.GenericNames {
 	return messaging.GenericNames{Customer: g.Customer, Reminder: g.Reminder, Owner: g.Owner}
 }
 func (voice) Matches(text string, facts any) messaging.Decision {
+	if df, ok := facts.(*directFacts); ok {
+		return checkDirectMessage(text, df.direct.Check)
+	}
 	if d, ok := matchTalk(text, facts); ok {
 		return d
 	}
@@ -272,6 +352,9 @@ func (a *Agent) sayDeps() messaging.SayDeps {
 		OptedOut:   func(phone string) bool { return a.store.Customer(phone).OptedOut },
 		FactsFor: func(sa *messaging.SayArgs, lang string) (any, error) {
 			f := a.factsFor(sa, lang)
+			if dm := extraOf(sa).o.direct; dm != nil {
+				return &directFacts{MessageFacts: f, direct: dm}, nil
+			}
 			if t := extraOf(sa).o.talk; t != nil {
 				return &talkFacts{MessageFacts: f, reply: t}, nil
 			}
@@ -341,6 +424,15 @@ func (a *Agent) sayDeps() messaging.SayDeps {
 			}
 			if g := a.creditGate(sa); g != nil {
 				out = append(out, *g) // the credit book: nothing to a customer before their yes, the first question only after the owner's tap
+			}
+			if g := a.invoiceGate(sa); g != nil {
+				out = append(out, *g)
+			}
+			if g := a.enrolmentGate(sa); g != nil {
+				out = append(out, *g)
+			}
+			if g := a.fundGate(sa); g != nil {
+				out = append(out, *g)
 			}
 			out = append(out, x.gate...)
 			if a.c.Licence() == "stopped" {

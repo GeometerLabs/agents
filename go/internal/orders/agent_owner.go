@@ -390,6 +390,10 @@ func (a *Agent) onOwnerMessage(msg messaging.InboundMessage) error {
 			return a.onCollected(strings.ToLower(m[1]))
 		}
 	}
+	// W1.3: bakery/kitchen production sheet commands ("tomorrow", "kal", "batch", "today", "aaj", "batch YYYY-MM-DD")
+	if targetDate, ok := ParseBatchSheetCommand(msg.Text, a.now(), a.settings.Timezone); ok {
+		return a.onOwnerBatchSheet(targetDate)
+	}
 	// item 11e: the shop's assistant reads what no fixed phrase is (this command is one); a shop without an "assistant" block: exactly as before
 	if !ownerCommand.MatchString(msg.Text) {
 		if as := a.assistantOf(); as != nil {

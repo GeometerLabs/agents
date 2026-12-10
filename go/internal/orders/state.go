@@ -78,10 +78,12 @@ func (d LocalDate) Zone() zone.Date { return zone.Date{Year: d.Year, Month: d.Mo
 // DateOf is a zone date as an order keeps it.
 func DateOf(d zone.Date) LocalDate { return LocalDate{Year: d.Year, Month: d.Month, Day: d.Day} }
 
-// OrderLine is order.ts OrderLine.
+// OrderLine is order.ts OrderLine, with optional variant and verbatim line notes for bakery/kitchen production sheets.
 type OrderLine struct {
-	ItemID string `json:"itemId"`
-	Qty    int64  `json:"qty"`
+	ItemID  string `json:"itemId"`
+	Qty     int64  `json:"qty"`
+	Variant string `json:"variant,omitempty"`
+	Notes   string `json:"notes,omitempty"`
 }
 
 // OrderPlan is order.ts Order.plan: this "order" is the payment of one period of a monthly plan, not a meal.
@@ -137,6 +139,7 @@ type Order struct {
 	Plan           *OrderPlan
 	Handle         string
 	Contact        *Contact
+	Notes          string // verbatim custom notes / cake inscription / substitutions (never LLM-paraphrased)
 	Extra          []runtime.Member
 	keys           []string
 }
@@ -162,6 +165,9 @@ type Store struct {
 	NextOrder    int64
 	// the optional blocks, kept whole as read (nil: left out)
 	Upi, Channel, Plans json.RawMessage
+	// BatchSheetSent holds target dates ("YYYY-MM-DD") for which the scheduled evening production sheet digest has already been sent.
+	// Left out of the snapshot when empty so existing stores keep identical bytes.
+	BatchSheetSent []string
 	// Unknown is any top-level member a later version adds, kept in the order it was read (written after the known ones).
 	Unknown []runtime.Member
 	// upi is the owner-marked ledger once a step or a read used it (Ledger), channel the `channel` block once one did (ChannelState), reqs its requests; Members writes each
@@ -390,7 +396,7 @@ func strRaw(v string) json.RawMessage {
 // orderCanon is the order an order's members are usually first set in (newDraft's, then the flow's): where a member this runtime adds goes.
 var orderCanon = []string{"id", "customer", "language", "state", "lines", "dateNeedsConfirmation", "awaitingAddress", "handledPayments", "pending", "channel", "handle", "contact",
 	"plan", "date", "slotCandidates", "mode", "slotId", "area", "address", "slotStartMs", "slotEndMs", "cutoffMs", "totalInr", "advanceInr", "holdExpiresAt", "linkId", "linkUrl",
-	"advancePaymentId", "claimTellAtMs", "claimAtMs", "claimRef", "reminders", "balance", "refundIssues", "stoppedRefunds", "refundsUntold"}
+	"advancePaymentId", "claimTellAtMs", "claimAtMs", "claimRef", "reminders", "balance", "refundIssues", "stoppedRefunds", "refundsUntold", "notes"}
 
 func (o *Order) json() json.RawMessage {
 	t := map[string]json.RawMessage{
@@ -399,7 +405,7 @@ func (o *Order) json() json.RawMessage {
 		"slotStartMs": numRaw(o.SlotStartMs), "slotEndMs": numRaw(o.SlotEndMs), "cutoffMs": numRaw(o.CutoffMs), "totalInr": numRaw(o.TotalInr), "advanceInr": numRaw(o.AdvanceInr),
 		"holdExpiresAt": numRaw(o.HoldExpiresAt), "linkId": strRaw(o.LinkID), "linkUrl": strRaw(o.LinkURL), "advancePaymentId": strRaw(o.AdvancePaymentID),
 		"claimTellAtMs": numRaw(o.ClaimTellAtMs), "claimAtMs": numRaw(o.ClaimAtMs), "claimRef": strRaw(o.ClaimRef), "channel": strRaw(o.Channel), "handle": strRaw(o.Handle),
-		"reminders": o.Reminders, "balance": o.Balance,
+		"notes": strRaw(o.Notes), "reminders": o.Reminders, "balance": o.Balance,
 	}
 	lines := o.Lines
 	if lines == nil {
@@ -584,6 +590,11 @@ func ParseStore(ms []runtime.Member) (*Store, error) {
 			default:
 				s.Plans = raw
 			}
+		case "batchSheetSent":
+			var list []string
+			if json.Unmarshal(m.Raw, &list) == nil && list != nil {
+				s.BatchSheetSent = list
+			}
 		default:
 			s.Unknown = append(s.Unknown, m)
 		}
@@ -656,7 +667,7 @@ func parseOrder(raw json.RawMessage) (*Order, error) {
 			typed = json.Unmarshal(m.Raw, &o.DateNeedsConfirmation) == nil
 		case "awaitingAddress":
 			typed = json.Unmarshal(m.Raw, &o.AwaitingAddress) == nil
-		case "mode", "slotId", "area", "address", "linkId", "linkUrl", "advancePaymentId", "claimRef", "channel", "handle":
+		case "mode", "slotId", "area", "address", "linkId", "linkUrl", "advancePaymentId", "claimRef", "channel", "handle", "notes":
 			s, ok := textOf(m.Raw)
 			if typed = ok; !ok {
 				break
@@ -680,6 +691,8 @@ func parseOrder(raw json.RawMessage) (*Order, error) {
 				o.ClaimRef = s
 			case "channel":
 				o.Channel = s
+			case "notes":
+				o.Notes = s
 			default:
 				o.Handle = s
 			}
@@ -968,6 +981,9 @@ func (s *Store) Members() ([]runtime.Member, error) {
 		{Name: "assistant"},
 		{Name: "channel", Raw: s.Channel},
 		{Name: "plans", Raw: s.Plans},
+	}
+	if len(s.BatchSheetSent) > 0 {
+		out = append(out, runtime.Member{Name: "batchSheetSent", Raw: jsonOf(s.BatchSheetSent)})
 	}
 	return append(out, s.Unknown...), nil
 }

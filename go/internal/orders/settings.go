@@ -97,6 +97,12 @@ type Payment struct {
 	Module, UpiID, Payee string
 }
 
+// BatchSheetSettings configures the optional daily evening bakery/kitchen production sheet digest.
+type BatchSheetSettings struct {
+	Enabled    bool
+	SendAtHour int64 // 0..23 in the shop's timezone
+}
+
 // Settings is an Orders shop's settings.json, checked (settings.ts Settings).
 type Settings struct {
 	Name       string
@@ -128,6 +134,8 @@ type Settings struct {
 	// Discounts is E1's discount authority (internal/discounts, the shared package): nil when the file has no "discounts" block, and then every price below the menu is
 	// refused exactly as before.
 	Discounts *discounts.Settings
+	// BatchSheet is the optional scheduled evening production sheet digest setting (nil: scheduled digest off; manual owner commands still work).
+	BatchSheet *BatchSheetSettings
 }
 
 // ---- the readers' small parts -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -406,7 +414,11 @@ func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 		r.order = keyOrder(raw)
 	}
 	s := &Settings{}
-	r.unknownKeys(in, "", topKeys, "the settings")
+	for _, k := range r.keys(in, "") {
+		if k != "batchSheet" && !contains(topKeys, k) {
+			r.add(`I don't know what "` + k + `" means in the settings. Allowed: ` + strings.Join(topKeys, ", ") + `.`)
+		}
+	}
 
 	name, nameOK := in["name"].(string)
 	if !nameOK || language.TrimJS(name) == "" {
@@ -479,10 +491,39 @@ func ReadSettings(in map[string]any, raw []byte) (*Settings, []string) {
 	if s.NoAdvance() && s.Plans != nil {
 		r.add(`Monthly plans are paid in advance, so they cannot run with "advance.mode": "none". Remove "plans", or choose an advance.`)
 	}
+	r.batchSheet(in, s)
 	if len(r.errs) > 0 {
 		return nil, r.errs
 	}
 	return s, nil
+}
+
+func (r *reader) batchSheet(in map[string]any, s *Settings) {
+	if !has(in, "batchSheet") {
+		return
+	}
+	m, ok := isObj(in["batchSheet"])
+	if !ok {
+		r.add(`The production sheet setting ("batchSheet") must be an object, for example {"sendAtHour": 20}.`)
+		return
+	}
+	r.unknownKeys(m, "/batchSheet", []string{"enabled", "sendAtHour"}, "the production sheet setting")
+	enabled := true
+	if has(m, "enabled") {
+		b, isB := m["enabled"].(bool)
+		if !isB {
+			r.add(`"batchSheet.enabled" must be true or false.`)
+			return
+		}
+		enabled = b
+	}
+	hour, hourOK := int64(20), true
+	if has(m, "sendAtHour") {
+		hour, hourOK = r.whole(m["sendAtHour"], `the evening production sheet hour ("batchSheet.sendAtHour")`, 0, 23, "")
+	}
+	if hourOK {
+		s.BatchSheet = &BatchSheetSettings{Enabled: enabled, SendAtHour: hour}
+	}
 }
 
 func (r *reader) languages(in map[string]any) []string {

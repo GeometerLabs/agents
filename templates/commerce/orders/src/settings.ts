@@ -110,6 +110,8 @@ export interface Settings {
    * wins, on the whole line); above the cap the owner approves the exact total. Left out: every price below the menu is refused, as before.
    */
   discounts?: DiscountSettings;
+  /** W1.3 Bakery production / batch sheet (9 Dec 2026): optional daily digest hour (0–23) for tomorrow's confirmed baking & pickup sheet. */
+  batchSheet?: { enabled?: boolean; sendAtHour?: number };
 }
 
 export type SettingsResult = { ok: true; settings: Settings } | { ok: false; errors: string[] };
@@ -124,7 +126,9 @@ const PHONE = /^\+\d{10,15}$/;
 export function validateSettings(input: unknown): SettingsResult {
   const errors: string[] = [];
   if (!isObj(input)) return { ok: false, errors: ["The settings must be an object with the shop's name, menu, slots and so on."] };
-  unknownKeys(input, ["name", "address", "timezone", "languages", "menu", "orders", "cutoff", "pickup", "delivery", "advance", "reminder", "cancellation", "refund", "payment", "owner", "approvers", "assistant", "plans", "discounts"], "the settings", errors);
+  const knownTop = ["name", "address", "timezone", "languages", "menu", "orders", "cutoff", "pickup", "delivery", "advance", "reminder", "cancellation", "refund", "payment", "owner", "approvers", "assistant", "plans", "discounts"];
+  if ("batchSheet" in input) knownTop.push("batchSheet");
+  unknownKeys(input, knownTop, "the settings", errors);
 
   const name = input.name;
   if (typeof name !== "string" || name.trim() === "") errors.push("Add the shop's name (\"name\").");
@@ -153,6 +157,24 @@ export function validateSettings(input: unknown): SettingsResult {
   const assistant = readAssistantSettings(input.assistant, errors);
   const plans = readPlans(input.plans, { languages, slots: new Map([...pickup.map((s) => [s.id, "pickup"] as const), ...(delivery?.slots ?? []).map((s) => [s.id, "delivery"] as const)]), readCutoff, shopCutoff: cutoff as Cutoff, dailyRefundInr: DEFAULT_CAPS.refundPaisePerDay / 100 }, errors);
   const discounts = readDiscounts(input.discounts, menu, "item", errors);
+  let batchSheet: { enabled?: boolean; sendAtHour?: number } | undefined;
+  if (input.batchSheet !== undefined) {
+    if (!isObj(input.batchSheet)) {
+      errors.push('The batch sheet settings ("batchSheet") must be an object.');
+    } else {
+      unknownKeys(input.batchSheet, ["enabled", "sendAtHour"], 'the batch sheet settings ("batchSheet")', errors);
+      const out: { enabled?: boolean; sendAtHour?: number } = {};
+      if (input.batchSheet.enabled !== undefined) {
+        if (typeof input.batchSheet.enabled !== "boolean") errors.push('"batchSheet.enabled" must be true or false.');
+        else out.enabled = input.batchSheet.enabled;
+      }
+      if (input.batchSheet.sendAtHour !== undefined) {
+        if (!isWhole(input.batchSheet.sendAtHour) || input.batchSheet.sendAtHour < 0 || input.batchSheet.sendAtHour > 23) errors.push('"batchSheet.sendAtHour" must be a whole hour from 0 to 23.');
+        else out.sendAtHour = input.batchSheet.sendAtHour;
+      }
+      batchSheet = out;
+    }
+  }
   // the pickup hold (advance "none") is a pickup at the shop's counter with nothing paid ahead: a delivery or a monthly plan would need an advance or a payment of its own
   if (advance?.mode === "none" && delivery) errors.push("A shop that keeps items for pickup with no advance (\"advance.mode\": \"none\") does not deliver. Remove \"delivery\", or choose an advance.");
   if (advance?.mode === "none" && plans) errors.push("Monthly plans are paid in advance, so they cannot run with \"advance.mode\": \"none\". Remove \"plans\", or choose an advance.");
@@ -167,6 +189,7 @@ export function validateSettings(input: unknown): SettingsResult {
   if (plans) settings.plans = plans;
   if (typeof address === "string") settings.address = address;
   if (discounts) settings.discounts = discounts; // last: only a shop that has the block reads back any different
+  if (batchSheet) settings.batchSheet = batchSheet;
   return { ok: true, settings };
 }
 

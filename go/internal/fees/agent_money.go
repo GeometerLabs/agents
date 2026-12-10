@@ -475,6 +475,9 @@ func (a *Agent) onPaymentEvent(e payments.PaymentEvent) error {
 		return nil
 	}
 	if e.Event == "refund.done" && e.Payload.Refund != nil {
+		if a.enrolments() {
+			a.onEnrolmentPaymentEvent(e)
+		}
 		paymentID, refundID := e.Payload.Refund.PaymentID, e.Payload.Refund.ID
 		var d *Due
 		for _, x := range a.store.Dues {
@@ -548,6 +551,7 @@ func (a *Agent) onPaymentEvent(e payments.PaymentEvent) error {
 	if _, _, err := a.look(d); err != nil {
 		return err
 	}
+	a.syncInvoiceFromDue(d)
 	a.store.SeenEvents = append(a.store.SeenEvents, e.ID)
 	return nil
 }
