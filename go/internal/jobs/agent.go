@@ -312,6 +312,7 @@ var (
 	statusQueryRe = regexp.MustCompile(`(?i)\b(status|is it ready|ready\??|update|when ready|kab ready|kya hua|तैयार|रेडी|തയ്യാറായോ|റെഡി|ಸಿದ್ಧವಾಗಿದೆಯೇ|ರೆಡಿ)\b`)
 	// warrantyQueryRe has no \b on purpose: Go's \b only knows ASCII letters, so it would never match the Hindi, Malayalam and Kannada words.
 	warrantyQueryRe = regexp.MustCompile(`(?i)(warranty|वारंटी|गारंटी|വാറന്റി|വാറണ്ടി|ವಾರಂಟಿ)`)
+	bookBtnRe       = regexp.MustCompile(`^book:(j-\d+)$`)
 	paidClaimRe     = regexp.MustCompile(`(?i)\b(i paid|paid already|payment done|sent upi|upi done|paid ₹?\d+|भुगतान कर दिया|पैसे भेज दिए|പണം അടച്ചു|ಪಾವತಿ ಮಾಡಿದ್ದೇನೆ)\b`)
 	disputeRe       = regexp.MustCompile(`(?i)\b(dispute|overcharged|wrong bill|complaint|damaged|not working|issue with bill|विवाद|गलत बिल|പരാതി|ವಿವಾದ)\b`)
 	jobRefRe        = regexp.MustCompile(`(?i)\b(j-\d+)\b`)
@@ -345,6 +346,11 @@ func (a *Agent) HandleInbound(ctx context.Context, msg InboundMessage) (InboundR
 		if m := staffCmdRe.FindStringSubmatch(text); m != nil {
 			return a.handleStaffCommand(ctx, from, strings.ToLower(m[1]), strings.ToLower(m[2]), strings.TrimSpace(m[3]))
 		}
+	}
+
+	// 2b. Owner (or listed staff) pressed "Book a visit" on a follow-up prompt.
+	if m := bookBtnRe.FindStringSubmatch(msg.ButtonID); m != nil && (a.Settings.IsOwner(from) || a.Settings.FindStaff(from) != nil) {
+		return a.handleBookVisitButton(ctx, from, m[1], msg.ID)
 	}
 
 	// 3. Button replies from customer (approve / decline bound strictly to job, version, exact total).

@@ -76,8 +76,11 @@ type JobCard struct {
 	// shop turned on the "aftercare" block. Empty means no warranty / no service contract on this job.
 	WarrantyUntil string `json:"warrantyUntil,omitempty"`
 	NextServiceOn string `json:"nextServiceOn,omitempty"`
-	CreatedAtMs   int64  `json:"createdAtMs"`
-	UpdatedAtMs   int64  `json:"updatedAtMs"`
+	// FollowsJobID is set when this job card was opened by a customer replying to a service
+	// reminder for that earlier job; empty for every other job.
+	FollowsJobID string `json:"followsJobId,omitempty"`
+	CreatedAtMs  int64  `json:"createdAtMs"`
+	UpdatedAtMs  int64  `json:"updatedAtMs"`
 }
 
 // EstimateItem is one line item of a repair estimate or alteration fee.
@@ -449,6 +452,8 @@ var aftercareColumns = []struct{ name, ddl string }{
 	// 0 = the reminder has not been claimed yet; otherwise the time it was queued (at-most-once marker).
 	{"warranty_reminder_sent_at_ms", "INTEGER NOT NULL DEFAULT 0"},
 	{"service_reminder_sent_at_ms", "INTEGER NOT NULL DEFAULT 0"},
+	// The earlier job whose service reminder this job answers ('' = not a follow-up).
+	{"follows_job_id", "TEXT NOT NULL DEFAULT ''"},
 }
 
 func (s *Store) migrate() error {
@@ -568,11 +573,11 @@ func (s *Store) CreateJob(j *JobCard) error {
 		}
 		_, err := tx.Exec(`INSERT INTO jobs (
 			id, mode, customer_phone, customer_name, language, item_desc, brand_or_garment,
-			fault_or_notes, photo_ref, trial_date, status, created_at_ms, updated_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fault_or_notes, photo_ref, trial_date, status, follows_job_id, created_at_ms, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			j.ID, string(j.Mode), NormalizePhone(j.CustomerPhone), j.CustomerName, j.Language,
 			j.ItemDesc, j.BrandOrGarment, j.FaultOrNotes, j.PhotoRef, j.TrialDate,
-			string(j.Status), j.CreatedAtMs, j.UpdatedAtMs,
+			string(j.Status), j.FollowsJobID, j.CreatedAtMs, j.UpdatedAtMs,
 		)
 		if err != nil {
 			return err
@@ -591,7 +596,7 @@ func scanJob(row interface{ Scan(...any) error }) (*JobCard, error) {
 		&j.ItemDesc, &j.BrandOrGarment, &j.FaultOrNotes, &j.PhotoRef, &j.TrialDate,
 		&statusStr, &prevStr, &j.DisputeReason, &j.DisputedAtMs, &j.DisputeResolvedBy, &j.DisputeResolvedAtMs,
 		&j.CurrentEstimateVersion, &j.ApprovedEstimateVer, &j.ApprovedTotalInr, &j.ApprovedTotalHash,
-		&j.EstimateTotalInr, &discJSON, &j.HandoverAtMs, &j.HandoverBy, &j.WarrantyUntil, &j.NextServiceOn, &j.CreatedAtMs, &j.UpdatedAtMs,
+		&j.EstimateTotalInr, &discJSON, &j.HandoverAtMs, &j.HandoverBy, &j.WarrantyUntil, &j.NextServiceOn, &j.FollowsJobID, &j.CreatedAtMs, &j.UpdatedAtMs,
 	)
 	if err != nil {
 		return nil, err
@@ -612,7 +617,7 @@ const jobSelectCols = `id, mode, customer_phone, customer_name, language,
 	item_desc, brand_or_garment, fault_or_notes, photo_ref, trial_date,
 	status, prev_status_before_dispute, dispute_reason, disputed_at_ms, dispute_resolved_by, dispute_resolved_at_ms,
 	current_estimate_version, approved_estimate_version, approved_total_inr, approved_total_hash,
-	estimate_total_inr, discount_json, handover_at_ms, handover_by, warranty_until, next_service_on, created_at_ms, updated_at_ms`
+	estimate_total_inr, discount_json, handover_at_ms, handover_by, warranty_until, next_service_on, follows_job_id, created_at_ms, updated_at_ms`
 
 // GetJob loads one job card by ID.
 func (s *Store) GetJob(id string) (*JobCard, error) {
@@ -1051,6 +1056,28 @@ func (s *Store) JobsWithAftercareDate(kind string) ([]*JobCard, error) {
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+// ServiceReminderJobToFollow returns the customer's job whose service reminder was sent at or
+// after sinceMs and has not yet been answered by a follow-up job card. "Not yet answered" keeps it
+// to one owner prompt per reminder: a second message from the same customer is an ordinary intake.
+func (s *Store) ServiceReminderJobToFollow(phone string, sinceMs int64) (*JobCard, error) {
+	j, err := scanJob(s.db.QueryRow("SELECT "+jobSelectCols+" FROM jobs WHERE customer_phone = ? AND service_reminder_sent_at_ms >= ? AND service_reminder_sent_at_ms > 0"+
+		" AND NOT EXISTS (SELECT 1 FROM jobs f WHERE f.follows_job_id = jobs.id)"+
+		" ORDER BY service_reminder_sent_at_ms DESC LIMIT 1", NormalizePhone(phone), sinceMs))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrJobNotFound
+	}
+	return j, err
+}
+
+// SlotBooked reports whether a technician already has an active booking at that date and time.
+// It lets the owner button probe for a free slot without triggering BookVisit's "slot taken"
+// message to a customer.
+func (s *Store) SlotBooked(techID, slotDate, slotStart string) bool {
+	var n int
+	_ = s.db.QueryRow("SELECT count(*) FROM visit_bookings WHERE technician_id = ? AND slot_date = ? AND slot_start = ? AND status = 'booked'", techID, slotDate, slotStart).Scan(&n)
+	return n > 0
 }
 
 // LatestWarrantyJob returns the customer's most recent handed-over repair job that carries a

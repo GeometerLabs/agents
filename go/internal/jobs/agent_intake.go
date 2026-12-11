@@ -39,6 +39,15 @@ func (a *Agent) HandleIntake(ctx context.Context, msg InboundMessage) (InboundRe
 			job.ItemDesc = "Repair inquiry"
 		}
 	}
+	// A reply soon after our service reminder is a request for that visit: link the new card to
+	// the earlier job (never for a customer who sent STOP) and prompt the owner after the reply.
+	var followed *JobCard
+	if a.Settings.Aftercare != nil && a.Settings.Mode == ModeRepair && !a.Store.IsOptedOut(from) {
+		if prior, err := a.Store.ServiceReminderJobToFollow(from, nowMs-followUpWindowMs); err == nil {
+			followed = prior
+			job.FollowsJobID = prior.ID
+		}
+	}
 	if err := a.Store.CreateJob(job); err != nil {
 		return InboundResult{}, err
 	}
@@ -55,6 +64,9 @@ func (a *Agent) HandleIntake(ctx context.Context, msg InboundMessage) (InboundRe
 	}
 	if err := a.queueAndSend(ctx, out); err != nil {
 		return InboundResult{}, err
+	}
+	if followed != nil {
+		a.promptOwnerToBook(ctx, job, followed)
 	}
 	return InboundResult{Action: "intake_created", JobID: job.ID, Reply: reply}, nil
 }

@@ -189,3 +189,96 @@ func (a *Agent) WarrantyAnswer(ctx context.Context, customerPhone, msgID string)
 	}
 	return reply, j.ID, true, nil
 }
+
+// followUpWindowDays is how long after a service reminder a customer's message still counts as
+// "yes, I want that visit". Two weeks: long enough for someone who reads the reminder over a weekend
+// and replies later, short enough that an unrelated message months on is not mistaken for a booking
+// request. A constant, not a setting: shops have no natural reason to tune it.
+const followUpWindowDays = 14
+
+const followUpWindowMs = int64(followUpWindowDays) * 24 * int64(time.Hour/time.Millisecond)
+
+// promptOwnerToBook tells the owner that a customer answered a service reminder with a new job
+// card. When the shop has visit booking it carries a "Book a visit" button (id book:<new job>);
+// pressing it runs handleBookVisitButton. Without visit booking it only says a visit was asked for,
+// with no button. Ignoring the message changes nothing: the job card stays open as an ordinary intake.
+func (a *Agent) promptOwnerToBook(ctx context.Context, job, earlier *JobCard) {
+	p := Pack(a.Settings.Owner.Language)
+	canBook := a.Settings.Visit != nil && a.Settings.Visit.Enabled
+	tpl := p.OwnerVisitPromptNoBooking
+	var buttons []OutboundButton
+	if canBook {
+		tpl = p.OwnerVisitPrompt
+		buttons = []OutboundButton{{ID: "book:" + job.ID, Label: p.BtnBookVisit}}
+	}
+	_ = a.queueAndSend(ctx, OutboundMessage{
+		IdempotencyKey: "owner-visit-ask:" + job.ID,
+		JobID:          job.ID,
+		Recipient:      a.Settings.Owner.WhatsApp,
+		Kind:           "owner_visit_prompt",
+		Language:       a.Settings.Owner.Language,
+		Body:           slots.Fill(tpl, job.ID, job.CustomerPhone, earlier.ID, itemLabel(earlier), strings.TrimSpace(job.FaultOrNotes)),
+		Buttons:        buttons,
+		CreatedAtMs:    a.Now(),
+	})
+}
+
+// handleBookVisitButton books the follow-up job into the next free slot through the existing
+// BookVisit (same slot lock, same customer message). The button carries no slot because WhatsApp
+// buttons cannot show a calendar; "next free slot" keeps it one tap. A second press finds the job
+// already booked and does nothing, so double taps never book two visits.
+func (a *Agent) handleBookVisitButton(ctx context.Context, from, jobID, msgID string) (InboundResult, error) {
+	if a.Settings.Visit == nil || !a.Settings.Visit.Enabled {
+		return InboundResult{Action: "visit_booking_off", JobID: jobID}, nil
+	}
+	job, err := a.Store.GetJob(jobID)
+	if err != nil {
+		return InboundResult{}, err
+	}
+	if existing, _ := a.Store.VisitsForJob(jobID); len(existing) > 0 {
+		return InboundResult{Action: "visit_already_booked", JobID: jobID}, nil
+	}
+	v := a.Settings.Visit
+	open, _ := time.Parse("15:04", v.OpenHour)
+	closeT, _ := time.Parse("15:04", v.CloseHour)
+	today := zone.LocalParts(a.Now(), a.Settings.Timezone).Date
+	p := Pack(a.Settings.Owner.Language)
+	for d := 1; d <= followUpWindowDays; d++ {
+		date := formatDate(zone.AddDays(today, d))
+		for start := open; !start.Add(time.Duration(v.SlotMinutes) * time.Minute).After(closeT); start = start.Add(time.Duration(v.SlotMinutes) * time.Minute) {
+			hhmm := start.Format("15:04")
+			for _, tech := range v.Technicians {
+				if a.Store.SlotBooked(tech.ID, date, hhmm) {
+					continue
+				}
+				vb, err := a.BookVisit(ctx, job.ID, tech.ID, date, hhmm)
+				if errors.Is(err, ErrSlotTaken) {
+					continue // lost a race for this slot; try the next
+				}
+				if err != nil {
+					return InboundResult{}, err
+				}
+				_ = a.queueAndSend(ctx, OutboundMessage{
+					IdempotencyKey: fmt.Sprintf("owner-visit-booked:%s:%s", job.ID, vb.ID),
+					JobID:          job.ID,
+					Recipient:      a.Settings.Owner.WhatsApp,
+					Kind:           "owner_visit_booked",
+					Language:       a.Settings.Owner.Language,
+					Body:           slots.Fill(p.OwnerVisitBooked, job.ID, tech.Name, vb.SlotDate, vb.SlotStart),
+					CreatedAtMs:    a.Now(),
+				})
+				return InboundResult{Action: "visit_booked", JobID: job.ID}, nil
+			}
+		}
+	}
+	_ = a.queueAndSend(ctx, OutboundMessage{
+		IdempotencyKey: "owner-visit-noslot:" + job.ID + ":" + msgID,
+		JobID:          job.ID,
+		Recipient:      a.Settings.Owner.WhatsApp,
+		Kind:           "owner_visit_no_slot",
+		Language:       a.Settings.Owner.Language,
+		Body:           slots.Fill(p.OwnerVisitNoSlot, job.ID),
+		CreatedAtMs:    a.Now(),
+	})
+	return InboundResult{Action: "visit_no_slot", JobID: job.ID}, nil
+}

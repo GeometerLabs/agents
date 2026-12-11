@@ -264,3 +264,134 @@ func TestAftercareExampleSettingsParse(t *testing.T) {
 		t.Fatalf("example settings: %v %+v", errs, cfg)
 	}
 }
+
+// reminderSentJob hands a job over, moves the clock to the service reminder and ticks, so the
+// customer has just been sent the service reminder. Returns the earlier job's id.
+func reminderSentJob(t *testing.T, ag *Agent, tr *MemoryTransport, now *int64, phone string) string {
+	t.Helper()
+	id := handedOverJob(t, ag, phone, "LG AC repair")
+	*now += days(84) // warranty reminder first
+	_, _ = ag.Tick(context.Background())
+	*now += days(91) // 3 Jun 2027: service due 10 Jun
+	if _, err := ag.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if kindsSent(tr, "service_reminder") != 1 {
+		t.Fatalf("setup: service reminder not sent: %+v", tr.Sent)
+	}
+	return id
+}
+
+func lastOwnerPrompt(tr *MemoryTransport) *OutboundMessage {
+	for i := len(tr.Sent) - 1; i >= 0; i-- {
+		if tr.Sent[i].Kind == "owner_visit_prompt" {
+			return &tr.Sent[i]
+		}
+	}
+	return nil
+}
+
+func TestFollowUpLinksJobPromptsOwnerAndButtonBooksThroughExistingPath(t *testing.T) {
+	ag, tr, now, _ := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	earlier := reminderSentJob(t, ag, tr, now, "+919811111111")
+
+	*now += days(2)
+	r, err := ag.HandleInbound(ctx, InboundMessage{ID: "f1", From: "+919811111111", Text: "Yes please come and service it"})
+	if err != nil || r.Action != "intake_created" {
+		t.Fatalf("unexpected: %+v %v", r, err)
+	}
+	j, _ := ag.Store.GetJob(r.JobID)
+	if j.FollowsJobID != earlier {
+		t.Fatalf("new job must follow %s, got %q", earlier, j.FollowsJobID)
+	}
+	p := lastOwnerPrompt(tr)
+	if p == nil || p.Recipient != ag.Settings.Owner.WhatsApp || len(p.Buttons) != 1 || p.Buttons[0].ID != "book:"+r.JobID {
+		t.Fatalf("owner needs a Book button for %s, got %+v", r.JobID, p)
+	}
+	// A second message is an ordinary intake: one prompt per reminder.
+	r2, _ := ag.HandleInbound(ctx, InboundMessage{ID: "f2", From: "+919811111111", Text: "hello?"})
+	if j2, _ := ag.Store.GetJob(r2.JobID); j2.FollowsJobID != "" || kindsSent(tr, "owner_visit_prompt") != 1 {
+		t.Fatal("only the first reply after a reminder is a follow-up")
+	}
+
+	// Ignoring the prompt changes nothing: no visit exists yet.
+	if v, _ := ag.Store.VisitsForJob(r.JobID); len(v) != 0 {
+		t.Fatal("nothing may be booked before the owner presses")
+	}
+	// A customer pressing the owner's button does nothing.
+	if _, err := ag.HandleInbound(ctx, InboundMessage{ID: "b0", From: "+919811111111", ButtonID: "book:" + r.JobID}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := ag.Store.VisitsForJob(r.JobID); len(v) != 0 {
+		t.Fatal("only the owner or staff may book")
+	}
+
+	// Owner presses: existing BookVisit path books the next free slot and tells the customer.
+	res, err := ag.HandleInbound(ctx, InboundMessage{ID: "b1", From: ag.Settings.Owner.WhatsApp, ButtonID: "book:" + r.JobID})
+	if err != nil || res.Action != "visit_booked" {
+		t.Fatalf("expected visit_booked, got %+v %v", res, err)
+	}
+	v, _ := ag.Store.VisitsForJob(r.JobID)
+	if len(v) != 1 || v[0].SlotDate != "2027-06-06" || v[0].SlotStart != "09:00" {
+		t.Fatalf("expected the next free slot, got %+v", v)
+	}
+	if kindsSent(tr, "visit_booked") != 1 || kindsSent(tr, "owner_visit_booked") != 1 {
+		t.Fatalf("customer and owner must both be told: %+v", tr.Sent)
+	}
+	if got, _ := ag.Store.GetJob(r.JobID); got.Status != StatusVisitBooked {
+		t.Fatalf("job status %s", got.Status)
+	}
+	// Pressing again never double-books.
+	res, _ = ag.HandleInbound(ctx, InboundMessage{ID: "b2", From: ag.Settings.Owner.WhatsApp, ButtonID: "book:" + r.JobID})
+	if v, _ := ag.Store.VisitsForJob(r.JobID); len(v) != 1 || res.Action != "visit_already_booked" {
+		t.Fatalf("second press must not book again: %+v %+v", res, v)
+	}
+}
+
+func TestFollowUpNoPromptWhenLateOrNoReminderOrStop(t *testing.T) {
+	ag, tr, now, _ := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	reminderSentJob(t, ag, tr, now, "+919811111111")
+
+	// A customer who never got a reminder.
+	r, _ := ag.HandleInbound(ctx, InboundMessage{ID: "n1", From: "+919844444444", Text: "Daikin AC repair"})
+	if j, _ := ag.Store.GetJob(r.JobID); j.FollowsJobID != "" {
+		t.Fatal("no reminder, no link")
+	}
+	// Long after the reminder (more than 14 days).
+	*now += days(20)
+	r, _ = ag.HandleInbound(ctx, InboundMessage{ID: "n2", From: "+919811111111", Text: "AC is noisy again"})
+	if j, _ := ag.Store.GetJob(r.JobID); j.FollowsJobID != "" {
+		t.Fatal("a message long after the reminder must not link")
+	}
+	if kindsSent(tr, "owner_visit_prompt") != 0 {
+		t.Fatal("no owner prompt expected")
+	}
+
+	// STOP after a reminder: later message gets nothing.
+	ag2, tr2, now2, _ := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	reminderSentJob(t, ag2, tr2, now2, "+919822222222")
+	_, _ = ag2.HandleInbound(ctx, InboundMessage{ID: "s", From: "+919822222222", Text: "STOP"})
+	*now2 += days(1)
+	r, _ = ag2.HandleInbound(ctx, InboundMessage{ID: "s2", From: "+919822222222", Text: "please service"})
+	if j, _ := ag2.Store.GetJob(r.JobID); j.FollowsJobID != "" || kindsSent(tr2, "owner_visit_prompt") != 0 {
+		t.Fatal("nothing may follow a STOP")
+	}
+}
+
+func TestFollowUpWithoutVisitBookingHasNoButton(t *testing.T) {
+	noVisit := strings.Replace(aftercareSettingsJSON(aftercareOn), `"enabled": true,`, `"enabled": false,`, 1)
+	ag, tr, now, _ := setupTestAgent(t, noVisit)
+	reminderSentJob(t, ag, tr, now, "+919811111111")
+	*now += days(1)
+	r, _ := ag.HandleInbound(context.Background(), InboundMessage{ID: "f", From: "+919811111111", Text: "come service it"})
+	p := lastOwnerPrompt(tr)
+	if p == nil || len(p.Buttons) != 0 || !strings.Contains(p.Body, "call them") {
+		t.Fatalf("expected a plain prompt without a button, got %+v", p)
+	}
+	res, _ := ag.HandleInbound(context.Background(), InboundMessage{ID: "b", From: ag.Settings.Owner.WhatsApp, ButtonID: "book:" + r.JobID})
+	if res.Action != "visit_booking_off" {
+		t.Fatalf("booking is off, got %+v", res)
+	}
+}

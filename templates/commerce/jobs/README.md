@@ -76,6 +76,7 @@ Repair shops can promise a repair warranty and a regular service, and the job ca
 
 Example: Ravi hands over Mrs Nair's LG AC on 10 December. The job card saves "warranty until 10 March" and "service due 10 June". On 3 March she gets one message, "the repair warranty on your LG AC (job j-14) ends on 10 Mar 2027. If there is any problem, please reply before then." On 3 June she gets one more, "your LG AC is due for service on 10 Jun 2027. Reply to this message to book a visit." If she writes "warranty" at any time, she is told it is active until 10 March, or that it ended on that day.
 
+- If she replies within 14 days of the service reminder, her message opens a normal new job card linked to the earlier job, and the owner gets a WhatsApp message with a **Book a visit** button. Pressing it books the next free slot through the normal visit booking and tells her; ignoring it changes nothing. If the shop has no visit booking, the owner is told a visit was asked for, with no button.
 - Each customer gets at most one message of each kind per job, even if the shop restarts.
 - Nobody who sent STOP is messaged, and nobody with a disputed or cancelled job.
 - The date check is the same one the free public bill vault uses (`internal/billvault`), so the two never disagree.
