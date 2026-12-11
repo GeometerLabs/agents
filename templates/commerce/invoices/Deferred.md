@@ -5,3 +5,4 @@
 - **Private PDF bill viewer**: `billRef` is carried on reminders when `allowBillAttachment` is enabled; authenticated PDF file hosting via private tokens is deferred to the panel integration step.
 - **Tally / Zoho Books auto-sync**: Current intake is deterministic CSV upload and WhatsApp commands; direct ERP connectors are out of scope for Wave 1.
 - **Credit book merge**: Merging `creditBook` into `invoices` as `mode: "khata"` is deferred until both lanes have pilot feedback.
+- **Ready presets for Tally, Zoho Books and Vyapar exports** (owner, 11 Dec 2026): not built. `fees invoices-csv --columns` maps any export's headers today; presets wait for real export headers, because a guessed preset maps the wrong column on a changed export. Converting `18500.00` amounts and `DD/MM/YYYY` dates is also not built: such rows are reported by line, not changed.
