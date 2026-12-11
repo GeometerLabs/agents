@@ -54,8 +54,8 @@ function messages(language: Language): Record<string, { text: string; needs: str
   const out: Record<string, { text: string; needs: string[] }> = {};
   for (const id of TEMPLATE_IDS) {
     let text = render(id, f);
-    // the status list's rows: one probe row, written by the row template on the Go side
-    if (id === "status") text = text.replace(rowLine(language), "{lines}");
+    // the status and claims lists' rows: one probe row, written by that list's row template on the Go side
+    if (id === "status" || id === "claims") text = text.replace(rowLine(language, id), "{lines}");
     const needs: string[] = [];
     for (const k of [...Object.keys(TEXT), ...Object.keys(AMOUNT), ...Object.keys(COUNT), "options", "refs", "lines"]) {
       if (OPTIONAL.has(k) || k === "businessName") continue;
@@ -68,17 +68,17 @@ function messages(language: Language): Record<string, { text: string; needs: str
   return out;
 }
 
-/** The one probe row as the status template writes it. */
-function rowLine(language: Language): string {
-  const withRow = render("status", { ...probe(language), lines: [ROW] });
-  const without = render("status", { ...probe(language), lines: [] });
+/** The one probe row as the status (or claims) template writes it. */
+function rowLine(language: Language, id: "status" | "claims"): string {
+  const withRow = render(id, { ...probe(language), lines: [ROW] });
+  const without = render(id, { ...probe(language), lines: [] });
   // the row is what the first text has where the second has nothing
   let i = 0;
   while (i < without.length && withRow[i] === without[i]) i++;
   return withRow.slice(i, i + withRow.length - without.length);
 }
-function rowTemplate(language: Language): string {
-  return rowLine(language).split(ROW.ref).join("{ref}").split(money(ROW.totalInr)).join("{totalInr}").split(ROW.itemName).join("{itemName}").split(ROW.unitName).join("{unitName}")
+function rowTemplate(language: Language, id: "status" | "claims" = "status"): string {
+  return rowLine(language, id).split(String(ROW.receivedQty)).join("{receivedQty}").split(ROW.ref).join("{ref}").split(money(ROW.totalInr)).join("{totalInr}").split(ROW.itemName).join("{itemName}").split(ROW.unitName).join("{unitName}")
     .split(ROW.supplierName).join("{supplierName}").split(ROW.stateWord).join("{stateWord}").split(String(ROW.qty)).join("{qty}");
 }
 
@@ -88,6 +88,7 @@ const TEMPLATE_IDS: TemplateId[] = [
   "sent_ok", "sent_unknown", "send_failed", "send_blocked", "owner_supplier_accepted", "owner_supplier_declined", "owner_supplier_silent", "owner_supplier_stopped",
   "received_full", "received_part", "received_wrong", "receive_too_many", "order_not_open", "paid_outside_noted", "cannot_change", "cancelled", "cannot_cancel", "no_such_order",
   "ask_line", "ask_qty", "item_unknown", "blocked_supplier", "blocked_cap", "blocked_budget", "blocked_qty", "already_open", "status", "status_empty", "didnt_understand", "owner_message_held",
+  "claims", "claims_empty",
 ];
 
 function meta(language: Language): { name: string; usedFor: string; audience: string; body: string; params: string[] }[] {
@@ -112,7 +113,7 @@ function stockLines(language: Language): Record<string, string> {
 export function generate(): string {
   const languages: Record<string, unknown> = {};
   for (const l of LANGUAGES) {
-    languages[l] = { t: messages(l), row: rowTemplate(l), state: STATE_WORDS[l], labels: LABELS[l], meta: meta(l), stock: stockLines(l) };
+    languages[l] = { t: messages(l), row: rowTemplate(l), claimRow: rowTemplate(l, "claims"), state: STATE_WORDS[l], labels: LABELS[l], meta: meta(l), stock: stockLines(l) };
   }
   const reading = {
     words: Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, wordRe(v, "u", false).source])),

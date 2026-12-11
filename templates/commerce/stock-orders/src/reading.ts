@@ -14,6 +14,8 @@ export type Reading =
   | { kind: "order"; lowStock: boolean; qty?: number; item?: string; /** items tied on the longest name */ tied?: string[]; supplier?: string; unit?: string; /** "from X" where X is no supplier the shop lists */ unknownSupplier?: string; mentionsOrder: boolean }
   | { kind: "command"; command: Command; ref?: string; /** the item the text names, to find the order when no number is given */ item?: string; qty?: number }
   | { kind: "status" }
+  /** "claims" (owner, 11 Dec 2026): the month's supplier claims; "claims last month" for the month before. */
+  | { kind: "claims"; lastMonth: boolean }
   | { kind: "other" };
 
 export const WORDS = {
@@ -23,6 +25,8 @@ export const WORDS = {
   receive: ["received", "receive", "arrived", "delivered", "mila", "mil gaya", "aa gaya", "aaya", "मिल गया", "आ गया", "पहुँच गया", "kitti", "kitti", "കിട്ടി", "വന്നു", "ಬಂತು", "ಬಂದಿದೆ", "ಸಿಕ್ಕಿತು"],
   send: ["send", "resend", "send again", "try again", "फिर भेजो", "bhejo", "അയയ്ക്കൂ", "ಕಳುಹಿಸಿ"],
   change: ["change", "make it", "update", "बदलो", "badlo", "മാറ്റൂ", "ಬದಲಿಸಿ"],
+  claims: ["claims", "claim", "supplier claims", "क्लेम", "दावा", "दावे", "ക്ലെയിം", "ക്ലെയിമുകൾ", "ಕ್ಲೇಮ್", "ಕ್ಲೈಮ್"],
+  lastMonth: ["last month", "previous month", "pichle mahine", "pichla mahina", "पिछले महीने", "पिछला महीना", "കഴിഞ്ഞ മാസം", "കഴിഞ്ഞ മാസത്തെ", "ಕಳೆದ ತಿಂಗಳು", "ಕಳೆದ ತಿಂಗಳ"],
   status: ["status", "open orders", "orders", "budget", "what is open", "what's open", "pending", "स्थिति", "बजट", "സ്ഥിതി", "ബജറ്റ്", "ಸ್ಥಿತಿ", "ಬಜೆಟ್"],
   low: ["low", "finished", "ending", "out of", "ran out", "running out", "running low", "short", "khatam", "khatm", "खत्म", "ख़त्म", "कम है", "തീർന്നു", "തീരാറായി", "ಮುಗಿದಿದೆ", "ಮುಗಿಯುತ್ತಿದೆ"],
   order: ["order", "reorder", "buy", "need", "want", "get", "send me", "mangao", "mangwao", "मंगाओ", "मंगवाओ", "ऑर्डर", "चाहिए", "ഓർഡർ", "വേണം", "ആവശ്യം", "ಆರ್ಡರ್", "ಬೇಕು"],
@@ -81,6 +85,8 @@ export function readOwnerText(settings: Settings, text: string): Reading {
     return { kind: "command", command, ...(refId ? { ref: refId } : {}), ...(itemNamed.length === 1 ? { item: itemNamed[0] } : {}), ...(command === "receive" || command === "change" ? { qty: quantityIn(t) } : {}) };
   }
 
+  // checked before status, so "claims last month" is never read as a status question; an item name means a request ("claim" is no item word)
+  if (RE.claims.test(t) && itemsIn(settings, words).length === 0) return { kind: "claims", lastMonth: RE.lastMonth.test(t) };
   if (RE.status.test(t) && itemsIn(settings, words).length === 0 && !quantityIn(t)) return { kind: "status" };
 
   const itemHits = itemsIn(settings, words);

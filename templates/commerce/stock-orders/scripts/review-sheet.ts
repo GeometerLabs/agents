@@ -62,6 +62,8 @@ const WHEN: Record<TemplateId, string> = {
   status_empty: "To the owner: no open orders, and the month's budget",
   didnt_understand: "To the owner: the message was not understood, with examples",
   owner_message_held: "To the owner: a message about an order was held back because it did not match the record",
+  claims: "To the owner, when they write \"claims\": the month's deliveries marked short or wrong, and the money to take off before paying each supplier",
+  claims_empty: "To the owner, when they write \"claims\": no delivery that month was marked short or wrong",
 };
 
 const cell = (text: string) => text.replace(/\|/gu, "\\|").replace(/\n/gu, " ");

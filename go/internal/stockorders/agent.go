@@ -1314,7 +1314,7 @@ func (a *Agent) onOwnerMessage(m messaging.InboundMessage) {
 			return
 		}
 	}
-	if a.st.Asking != nil && !(r.Kind == "command" || r.Kind == "status" || (r.Kind == "order" && r.Item != "")) {
+	if a.st.Asking != nil && !(r.Kind == "command" || r.Kind == "status" || r.Kind == "claims" || (r.Kind == "order" && r.Item != "")) {
 		if a.onAnswer(m, a.st.Asking) {
 			return
 		}
@@ -1326,6 +1326,8 @@ func (a *Agent) onOwnerMessage(m messaging.InboundMessage) {
 	switch r.Kind {
 	case "status":
 		a.tellStatus()
+	case "claims":
+		a.tellClaims(r.LastMonth)
 	case "command":
 		if r.Command == "change" && r.Ref != "" {
 			if o := a.st.order(r.Ref); o != nil && holdsBudget(o) {

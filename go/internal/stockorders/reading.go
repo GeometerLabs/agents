@@ -22,7 +22,7 @@ import (
 	"github.com/GeometerLabs/agents/go/internal/language"
 )
 
-// reading is reading.ts Reading. Kind is order, command, status or other.
+// reading is reading.ts Reading. Kind is order, command, status, claims or other.
 type reading struct {
 	Kind string
 	// order
@@ -36,6 +36,8 @@ type reading struct {
 	// command: receive, wrong, paid, cancel, send, change
 	Command string
 	Ref     string
+	// claims (owner, 11 Dec 2026): "claims last month" asks for the month before this one
+	LastMonth bool
 }
 
 var (
@@ -213,6 +215,10 @@ func readOwnerText(s *Settings, text string) reading {
 			out.Qty = quantityIn(t)
 		}
 		return out
+	}
+	// checked before status, so "claims last month" is never read as a status question; an item name means a request ("claim" is no item word)
+	if rx("claims").Test(t) && len(itemsIn(s, words)) == 0 {
+		return reading{Kind: "claims", LastMonth: rx("lastMonth").Test(t)}
 	}
 	q := quantityIn(t)
 	if rx("status").Test(t) && len(itemsIn(s, words)) == 0 && (q == nil || *q == 0) {

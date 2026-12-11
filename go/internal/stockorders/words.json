@@ -354,9 +354,23 @@
      "needs": [
       "orderRef"
      ]
+    },
+    "claims": {
+     "text": "{monthLabel} के सप्लायर क्लेम: पैसे देने से पहले {totalInr} काटें।\n{lines}\nहर रकम ऑर्डर पर लिखी कीमत से है। पिछले महीने के लिए \"claims last month\" लिखें।",
+     "needs": [
+      "monthLabel",
+      "totalInr"
+     ]
+    },
+    "claims_empty": {
+     "text": "{monthLabel} में कोई सप्लायर क्लेम नहीं है। कोई डिलीवरी कम या गलत नहीं लिखी गई।",
+     "needs": [
+      "monthLabel"
+     ]
     }
    },
    "row": "{ref}: {qty} × {itemName} ({unitName}), {supplierName} से, {totalInr}, {stateWord}",
+   "claimRow": "{ref}: {supplierName}, {itemName} ({unitName}), {qty} में से {receivedQty} सही आए, {totalInr} काटें",
    "state": {
     "awaiting": "आपकी मंज़ूरी का इंतज़ार",
     "sending": "भेजा जा रहा है",
@@ -909,9 +923,23 @@
      "needs": [
       "orderRef"
      ]
+    },
+    "claims": {
+     "text": "Supplier claims for {monthLabel}: take {totalInr} off before you pay.\n{lines}\nEach amount uses the price on the order. Reply \"claims last month\" for last month.",
+     "needs": [
+      "monthLabel",
+      "totalInr"
+     ]
+    },
+    "claims_empty": {
+     "text": "No supplier claims for {monthLabel}. No delivery was marked short or wrong.",
+     "needs": [
+      "monthLabel"
+     ]
     }
    },
    "row": "{ref}: {qty} × {itemName} ({unitName}) from {supplierName}, {totalInr}, {stateWord}",
+   "claimRow": "{ref}: {supplierName}, {itemName} ({unitName}), {receivedQty} of {qty} came right, take off {totalInr}",
    "state": {
     "awaiting": "waiting for your approval",
     "sending": "being sent",
@@ -1464,9 +1492,23 @@
      "needs": [
       "orderRef"
      ]
+    },
+    "claims": {
+     "text": "{monthLabel}-ലെ വിതരണക്കാരുടെ ക്ലെയിമുകൾ: പണം നൽകുന്നതിന് മുമ്പ് {totalInr} കുറയ്ക്കുക.\n{lines}\nഓരോ തുകയും ഓർഡറിലെ വിലയിലാണ്. കഴിഞ്ഞ മാസത്തേത് കാണാൻ \"claims last month\" എന്ന് നൽകൂ.",
+     "needs": [
+      "monthLabel",
+      "totalInr"
+     ]
+    },
+    "claims_empty": {
+     "text": "{monthLabel}-ൽ വിതരണക്കാരുടെ ക്ലെയിമുകളൊന്നുമില്ല. ഒരു ഡെലിവറിയും കുറവായോ തെറ്റായോ രേഖപ്പെടുത്തിയിട്ടില്ല.",
+     "needs": [
+      "monthLabel"
+     ]
     }
    },
    "row": "{ref}: {qty} × {itemName} ({unitName}), {supplierName}-ൽ നിന്ന്, {totalInr}, {stateWord}",
+   "claimRow": "{ref}: {supplierName}, {itemName} ({unitName}), {qty}-ൽ {receivedQty} ശരിയായി എത്തി, {totalInr} കുറയ്ക്കുക",
    "state": {
     "awaiting": "നിങ്ങളുടെ അനുമതിക്ക് കാത്തിരിക്കുന്നു",
     "sending": "അയയ്ക്കുന്നു",
@@ -2019,9 +2061,23 @@
      "needs": [
       "orderRef"
      ]
+    },
+    "claims": {
+     "text": "{monthLabel} ರ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳು: ಹಣ ಕೊಡುವ ಮೊದಲು {totalInr} ಕಡಿತಗೊಳಿಸಿ.\n{lines}\nಪ್ರತಿ ಮೊತ್ತವೂ ಆರ್ಡರ್‌ನಲ್ಲಿರುವ ಬೆಲೆಯಲ್ಲಿದೆ. ಕಳೆದ ತಿಂಗಳದ್ದಕ್ಕೆ \"claims last month\" ಎಂದು ಬರೆಯಿರಿ.",
+     "needs": [
+      "monthLabel",
+      "totalInr"
+     ]
+    },
+    "claims_empty": {
+     "text": "{monthLabel} ರಲ್ಲಿ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳಿಲ್ಲ. ಯಾವುದೇ ಡೆಲಿವರಿಯನ್ನು ಕಡಿಮೆ ಅಥವಾ ತಪ್ಪು ಎಂದು ಗುರುತಿಸಿಲ್ಲ.",
+     "needs": [
+      "monthLabel"
+     ]
     }
    },
    "row": "{ref}: {qty} × {itemName} ({unitName}), {supplierName} ಅವರಿಂದ, {totalInr}, {stateWord}",
+   "claimRow": "{ref}: {supplierName}, {itemName} ({unitName}), {qty} ರಲ್ಲಿ {receivedQty} ಸರಿಯಾಗಿ ಬಂದಿವೆ, {totalInr} ಕಡಿತಗೊಳಿಸಿ",
    "state": {
     "awaiting": "ನಿಮ್ಮ ಒಪ್ಪಿಗೆಗೆ ಕಾಯುತ್ತಿದೆ",
     "sending": "ಕಳುಹಿಸಲಾಗುತ್ತಿದೆ",
@@ -2251,6 +2307,8 @@
    "receive": "(?<![\\p{L}\\p{M}\\p{N}])(?:delivered|पहुँच गया|received|mil gaya|ಸಿಕ್ಕಿತು|receive|arrived|aa gaya|मिल गया|കിട്ടി|ಬಂದಿದೆ|आ गया|kitti|kitti|വന്നു|mila|aaya|ಬಂತು)(?![\\p{L}\\p{M}\\p{N}])",
    "send": "(?<![\\p{L}\\p{M}\\p{N}])(?:send again|try again|फिर भेजो|അയയ്ക്കൂ|ಕಳುಹಿಸಿ|resend|bhejo|send)(?![\\p{L}\\p{M}\\p{N}])",
    "change": "(?<![\\p{L}\\p{M}\\p{N}])(?:make it|change|update|മാറ്റൂ|ಬದಲಿಸಿ|badlo|बदलो)(?![\\p{L}\\p{M}\\p{N}])",
+   "claims": "(?<![\\p{L}\\p{M}\\p{N}])(?:supplier claims|ക്ലെയിമുകൾ|ക്ലെയിം|claims|ಕ್ಲೇಮ್|ಕ್ಲೈಮ್|claim|क्लेम|दावा|दावे)(?![\\p{L}\\p{M}\\p{N}])",
+   "lastMonth": "(?<![\\p{L}\\p{M}\\p{N}])(?:previous month|കഴിഞ്ഞ മാസത്തെ|pichle mahine|pichla mahina|पिछले महीने|पिछला महीना|കഴിഞ്ഞ മാസം|ಕಳೆದ ತಿಂಗಳು|last month|ಕಳೆದ ತಿಂಗಳ)(?![\\p{L}\\p{M}\\p{N}])",
    "status": "(?<![\\p{L}\\p{M}\\p{N}])(?:what is open|open orders|what's open|pending|status|orders|budget|स्थिति|സ്ഥിതി|ബജറ്റ്|ಸ್ಥಿತಿ|ಬಜೆಟ್|बजट)(?![\\p{L}\\p{M}\\p{N}])",
    "low": "(?<![\\p{L}\\p{M}\\p{N}])(?:ಮುಗಿಯುತ್ತಿದೆ|running out|running low|finished|തീരാറായി|ಮುಗಿದಿದೆ|ran out|തീർന്നു|ending|out of|khatam|short|khatm|ख़त्म|कम है|खत्म|low)(?![\\p{L}\\p{M}\\p{N}])",
    "order": "(?<![\\p{L}\\p{M}\\p{N}])(?:reorder|send me|mangwao|mangao|मंगवाओ|ആവശ്യം|ಆರ್ಡರ್|order|मंगाओ|ऑर्डर|चाहिए|need|want|ഓർഡർ|വേണം|ಬೇಕು|buy|get)(?![\\p{L}\\p{M}\\p{N}])"

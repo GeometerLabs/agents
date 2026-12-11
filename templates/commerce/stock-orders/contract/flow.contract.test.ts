@@ -245,4 +245,27 @@ describe("receipt is the owner's mark, and paid is only a note", () => {
     assert.ok(marks.every((l) => l.refs.evidence === "owner_marked"));
     assert.equal(s.sent(RAVI).filter((m) => /paid/iu.test(m.text)).length, 0, "nothing is sent to the supplier about payment");
   });
+
+  // 11 Dec 2026 (owner: the supplier claims on WhatsApp): the same count as report/cli.ts claims, read only, nothing sent to a supplier
+  contract("claims lists this month's short and wrong deliveries with the money to take off; last month has none", async () => {
+    const s = await made.boot();
+    await s.ownerSays("claims");
+    assert.match(s.lastToOwner()!.text, /No supplier claims for/u);
+    await orderAndApprove(s);
+    await s.inbound(RAVI, "OK");
+    await s.ownerSays("received po-1 4");
+    await orderAndApprove(s, "order 12 shampoo from meena");
+    await s.inbound(MEENA, "ok");
+    await s.ownerSays("wrong po-2");
+    const toRavi = s.sent(RAVI).length;
+    await s.ownerSays("claims");
+    const t = s.lastToOwner()!.text;
+    assert.match(t, /po-1: Ravi Traders, hair colour \(box\), 4 of 10 came right, take off ₹2,700/u, "6 short at the order's ₹450");
+    assert.match(t, /po-2: .*0 of 12 came right/u, "a wrong item is the whole order");
+    const wrongTotal = s.order("po-2").totalPaise / 100;
+    assert.match(t, new RegExp(`take ₹${(2700 + wrongTotal).toLocaleString("en-IN")} off before you pay`, "u"));
+    assert.equal(s.sent(RAVI).length, toRavi, "nothing is sent to a supplier");
+    await s.ownerSays("claims last month");
+    assert.match(s.lastToOwner()!.text, /No supplier claims for/u);
+  });
 });

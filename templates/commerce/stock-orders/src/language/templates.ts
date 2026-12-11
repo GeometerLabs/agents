@@ -60,7 +60,9 @@ export type TemplateId =
   // to the owner: the delivery, the payment note, changes
   | "received_full" | "received_part" | "received_wrong" | "receive_too_many" | "order_not_open" | "paid_outside_noted" | "cannot_change" | "cancelled" | "cannot_cancel" | "no_such_order"
   // to the owner: what the agent will not guess, and what the limits say no to
-  | "ask_line" | "ask_qty" | "item_unknown" | "blocked_supplier" | "blocked_cap" | "blocked_budget" | "blocked_qty" | "already_open" | "status" | "status_empty" | "didnt_understand" | "owner_message_held";
+  | "ask_line" | "ask_qty" | "item_unknown" | "blocked_supplier" | "blocked_cap" | "blocked_budget" | "blocked_qty" | "already_open" | "status" | "status_empty" | "didnt_understand" | "owner_message_held"
+  // to the owner: the month's supplier claims (owner, 11 Dec 2026), the money to take off before paying for deliveries marked short or wrong
+  | "claims" | "claims_empty";
 
 /** Which approved WhatsApp template carries a message once the window has closed and no exact template fits. */
 export const TEMPLATE_NAMES = { customer: "stock_supplier_update", owner: "stock_owner_notice" } as const;
@@ -103,6 +105,18 @@ const rowText: Record<Language, (r: StatusRow) => string> = {
   kn: (r) => `${r.ref}: ${r.qty} × ${r.itemName} (${r.unitName}), ${r.supplierName} ಅವರಿಂದ, ${money(r.totalInr)}, ${r.stateWord}`,
 };
 const rows = (f: MessageFacts): string => (f.lines ?? []).map((r) => rowText[f.language](r)).join("\n");
+
+/**
+ * The claims list's rows (owner, 11 Dec 2026). They reuse StatusRow, so the outgoing check reads them as it reads the status list: totalInr is the amount to take off
+ * (the short quantity at the order's price, or the whole order for a wrong item, whose receivedQty is 0), and stateWord is not used.
+ */
+const claimRowText: Record<Language, (r: StatusRow) => string> = {
+  en: (r) => `${r.ref}: ${r.supplierName}, ${r.itemName} (${r.unitName}), ${r.receivedQty} of ${r.qty} came right, take off ${money(r.totalInr)}`,
+  hi: (r) => `${r.ref}: ${r.supplierName}, ${r.itemName} (${r.unitName}), ${r.qty} में से ${r.receivedQty} सही आए, ${money(r.totalInr)} काटें`,
+  ml: (r) => `${r.ref}: ${r.supplierName}, ${r.itemName} (${r.unitName}), ${r.qty}-ൽ ${r.receivedQty} ശരിയായി എത്തി, ${money(r.totalInr)} കുറയ്ക്കുക`,
+  kn: (r) => `${r.ref}: ${r.supplierName}, ${r.itemName} (${r.unitName}), ${r.qty} ರಲ್ಲಿ ${r.receivedQty} ಸರಿಯಾಗಿ ಬಂದಿವೆ, ${money(r.totalInr)} ಕಡಿತಗೊಳಿಸಿ`,
+};
+const claimRows = (f: MessageFacts): string => (f.lines ?? []).map((r) => claimRowText[f.language](r)).join("\n");
 
 /** What an order is waiting on, in words: the one list the status and the checks use. */
 export type StateKey = "awaiting" | "sending" | "sent" | "unknown" | "accepted" | "part" | "failed" | "blocked";
@@ -159,6 +173,8 @@ const en: Set = {
   blocked_qty: (f) => `Nothing was ordered: ${n(f, "saidQty")} is more than ${n(f, "maxQty")} in one order, which looks like a typing slip. Please write the number again.`,
   already_open: (f) => `Order ${ref(f)} for ${item(f)} from ${sup(f)} is already open, so I did not make another. Reply "status" to see it.`,
   status: (f) => `Open stock orders:\n${rows(f)}\nThis month (${month(f)}): ${inr(f, "reservedInr")} of your ${inr(f, "budgetInr")} budget is reserved.`,
+  claims: (f) => `Supplier claims for ${month(f)}: take ${inr(f, "totalInr")} off before you pay.\n${claimRows(f)}\nEach amount uses the price on the order. Reply "claims last month" for last month.`,
+  claims_empty: (f) => `No supplier claims for ${month(f)}. No delivery was marked short or wrong.`,
   status_empty: (f) => `No open stock orders. This month (${month(f)}): ${inr(f, "reservedInr")} of your ${inr(f, "budgetInr")} budget is reserved.`,
   didnt_understand: (f) => `I could not tell what you want. You can write, for example, "${need(f, "example")}", "received ${ref(f)}", "paid ${ref(f)}" or "status".`,
   owner_message_held: (f) => `I held back a message about order ${ref(f)} because it did not match my record. Nothing wrong was sent. Please check the order.`,
@@ -210,6 +226,8 @@ const hi: Set = {
   blocked_qty: (f) => `कुछ नहीं मँगाया गया: ${n(f, "saidQty")} एक ऑर्डर के ${n(f, "maxQty")} से ज़्यादा है, यह टाइपिंग की ग़लती लगती है। कृपया संख्या फिर लिखें।`,
   already_open: (f) => `${sup(f)} से ${item(f)} का ऑर्डर ${ref(f)} पहले से खुला है, इसलिए दूसरा नहीं बनाया। देखने के लिए "status" लिखें।`,
   status: (f) => `खुले स्टॉक ऑर्डर:\n${rows(f)}\nइस महीने (${month(f)}) आपके ${inr(f, "budgetInr")} बजट में से ${inr(f, "reservedInr")} रखा जा चुका है।`,
+  claims: (f) => `${month(f)} के सप्लायर क्लेम: पैसे देने से पहले ${inr(f, "totalInr")} काटें।\n${claimRows(f)}\nहर रकम ऑर्डर पर लिखी कीमत से है। पिछले महीने के लिए "claims last month" लिखें।`,
+  claims_empty: (f) => `${month(f)} में कोई सप्लायर क्लेम नहीं है। कोई डिलीवरी कम या गलत नहीं लिखी गई।`,
   status_empty: (f) => `कोई स्टॉक ऑर्डर खुला नहीं है। इस महीने (${month(f)}) आपके ${inr(f, "budgetInr")} बजट में से ${inr(f, "reservedInr")} रखा जा चुका है।`,
   didnt_understand: (f) => `मैं समझ नहीं पाया कि आप क्या चाहते हैं। आप ऐसे लिख सकते हैं: "${need(f, "example")}", "received ${ref(f)}", "paid ${ref(f)}" या "status"।`,
   owner_message_held: (f) => `ऑर्डर ${ref(f)} के बारे में एक संदेश मैंने रोक लिया क्योंकि वह मेरे रिकॉर्ड से मेल नहीं खाता था। कुछ ग़लत नहीं भेजा गया। कृपया ऑर्डर देख लें।`,
@@ -261,6 +279,8 @@ const ml: Set = {
   blocked_qty: (f) => `ഒന്നും ഓർഡർ ചെയ്തില്ല: ${n(f, "saidQty")} ഒരു ഓർഡറിലെ ${n(f, "maxQty")}-നേക്കാൾ കൂടുതലാണ്, ടൈപ്പ് ചെയ്തതിലെ പിഴവാകാം. സംഖ്യ വീണ്ടും എഴുതൂ.`,
   already_open: (f) => `${sup(f)}-ൽ നിന്ന് ${item(f)}-നുള്ള ഓർഡർ ${ref(f)} ഇതിനകം തുറന്നിരിക്കുന്നു, അതിനാൽ മറ്റൊന്ന് ഉണ്ടാക്കിയില്ല. കാണാൻ "status" എന്ന് നൽകൂ.`,
   status: (f) => `തുറന്ന സ്റ്റോക്ക് ഓർഡറുകൾ:\n${rows(f)}\nഈ മാസം (${month(f)}) നിങ്ങളുടെ ${inr(f, "budgetInr")} ബജറ്റിൽ ${inr(f, "reservedInr")} മാറ്റിവച്ചിട്ടുണ്ട്.`,
+  claims: (f) => `${month(f)}-ലെ വിതരണക്കാരുടെ ക്ലെയിമുകൾ: പണം നൽകുന്നതിന് മുമ്പ് ${inr(f, "totalInr")} കുറയ്ക്കുക.\n${claimRows(f)}\nഓരോ തുകയും ഓർഡറിലെ വിലയിലാണ്. കഴിഞ്ഞ മാസത്തേത് കാണാൻ "claims last month" എന്ന് നൽകൂ.`,
+  claims_empty: (f) => `${month(f)}-ൽ വിതരണക്കാരുടെ ക്ലെയിമുകളൊന്നുമില്ല. ഒരു ഡെലിവറിയും കുറവായോ തെറ്റായോ രേഖപ്പെടുത്തിയിട്ടില്ല.`,
   status_empty: (f) => `തുറന്ന സ്റ്റോക്ക് ഓർഡറുകളൊന്നുമില്ല. ഈ മാസം (${month(f)}) നിങ്ങളുടെ ${inr(f, "budgetInr")} ബജറ്റിൽ ${inr(f, "reservedInr")} മാറ്റിവച്ചിട്ടുണ്ട്.`,
   didnt_understand: (f) => `നിങ്ങൾക്ക് എന്താണ് വേണ്ടതെന്ന് എനിക്ക് മനസ്സിലായില്ല. ഉദാഹരണത്തിന് ഇങ്ങനെ എഴുതാം: "${need(f, "example")}", "received ${ref(f)}", "paid ${ref(f)}" അല്ലെങ്കിൽ "status".`,
   owner_message_held: (f) => `ഓർഡർ ${ref(f)}-നെക്കുറിച്ചുള്ള ഒരു സന്ദേശം എന്റെ രേഖയുമായി ചേരാത്തതിനാൽ ഞാൻ തടഞ്ഞുവച്ചു. തെറ്റായ ഒന്നും അയച്ചില്ല. ഓർഡർ പരിശോധിക്കൂ.`,
@@ -312,6 +332,8 @@ const kn: Set = {
   blocked_qty: (f) => `ಏನೂ ಆರ್ಡರ್ ಮಾಡಿಲ್ಲ: ${n(f, "saidQty")} ಒಂದು ಆರ್ಡರ್‌ನ ${n(f, "maxQty")} ಕ್ಕಿಂತ ಹೆಚ್ಚು, ಇದು ಟೈಪಿಂಗ್ ತಪ್ಪಿನಂತೆ ಕಾಣುತ್ತದೆ. ದಯವಿಟ್ಟು ಸಂಖ್ಯೆಯನ್ನು ಮತ್ತೆ ಬರೆಯಿರಿ.`,
   already_open: (f) => `${sup(f)} ಅವರಿಂದ ${item(f)} ಗಾಗಿ ಆರ್ಡರ್ ${ref(f)} ಈಗಾಗಲೇ ತೆರೆದಿದೆ, ಹಾಗಾಗಿ ಇನ್ನೊಂದನ್ನು ಮಾಡಿಲ್ಲ. ನೋಡಲು "status" ಎಂದು ಬರೆಯಿರಿ.`,
   status: (f) => `ತೆರೆದ ಸ್ಟಾಕ್ ಆರ್ಡರ್‌ಗಳು:\n${rows(f)}\nಈ ತಿಂಗಳು (${month(f)}) ನಿಮ್ಮ ${inr(f, "budgetInr")} ಬಜೆಟ್‌ನಲ್ಲಿ ${inr(f, "reservedInr")} ಮೀಸಲಿಡಲಾಗಿದೆ.`,
+  claims: (f) => `${month(f)} ರ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳು: ಹಣ ಕೊಡುವ ಮೊದಲು ${inr(f, "totalInr")} ಕಡಿತಗೊಳಿಸಿ.\n${claimRows(f)}\nಪ್ರತಿ ಮೊತ್ತವೂ ಆರ್ಡರ್‌ನಲ್ಲಿರುವ ಬೆಲೆಯಲ್ಲಿದೆ. ಕಳೆದ ತಿಂಗಳದ್ದಕ್ಕೆ "claims last month" ಎಂದು ಬರೆಯಿರಿ.`,
+  claims_empty: (f) => `${month(f)} ರಲ್ಲಿ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳಿಲ್ಲ. ಯಾವುದೇ ಡೆಲಿವರಿಯನ್ನು ಕಡಿಮೆ ಅಥವಾ ತಪ್ಪು ಎಂದು ಗುರುತಿಸಿಲ್ಲ.`,
   status_empty: (f) => `ತೆರೆದ ಸ್ಟಾಕ್ ಆರ್ಡರ್‌ಗಳಿಲ್ಲ. ಈ ತಿಂಗಳು (${month(f)}) ನಿಮ್ಮ ${inr(f, "budgetInr")} ಬಜೆಟ್‌ನಲ್ಲಿ ${inr(f, "reservedInr")} ಮೀಸಲಿಡಲಾಗಿದೆ.`,
   didnt_understand: (f) => `ನಿಮಗೆ ಏನು ಬೇಕೆಂದು ನನಗೆ ಅರ್ಥವಾಗಲಿಲ್ಲ. ಉದಾಹರಣೆಗೆ ಹೀಗೆ ಬರೆಯಬಹುದು: "${need(f, "example")}", "received ${ref(f)}", "paid ${ref(f)}" ಅಥವಾ "status".`,
   owner_message_held: (f) => `ಆರ್ಡರ್ ${ref(f)} ಬಗ್ಗೆ ಒಂದು ಸಂದೇಶ ನನ್ನ ದಾಖಲೆಗೆ ಹೊಂದದ ಕಾರಣ ತಡೆಹಿಡಿದಿದ್ದೇನೆ. ತಪ್ಪಾದದ್ದು ಏನೂ ಹೋಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಆರ್ಡರ್ ನೋಡಿ.`,

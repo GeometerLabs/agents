@@ -97,6 +97,9 @@ func TestStockOrdersVectors(t *testing.T) {
 		if lw, ok := want["lowStock"].(bool); ok && lw != r.LowStock {
 			bad = true
 		}
+		if lm, ok := want["lastMonth"].(bool); ok && lm != r.LastMonth {
+			bad = true
+		}
 		if q, ok := want["qty"].(float64); ok {
 			bad = bad || r.Qty == nil || float64(*r.Qty) != q
 		} else if _, there := want["qty"]; !there && r.Qty != nil && r.Kind == "order" {

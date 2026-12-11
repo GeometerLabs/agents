@@ -24,7 +24,7 @@ const IDS: TemplateId[] = ["supplier_order", "supplier_check", "supplier_which",
   "card_expired", "card_unknown", "order_declined", "order_approved", "sent_ok", "sent_unknown", "send_failed", "send_blocked", "owner_supplier_accepted", "owner_supplier_declined",
   "owner_supplier_silent", "owner_supplier_stopped", "received_full", "received_part", "received_wrong", "receive_too_many", "order_not_open", "paid_outside_noted", "cannot_change",
   "cancelled", "cannot_cancel", "no_such_order", "ask_line", "ask_qty", "item_unknown", "blocked_supplier", "blocked_cap", "blocked_budget", "blocked_qty", "already_open", "status",
-  "status_empty", "didnt_understand", "owner_message_held"];
+  "status_empty", "didnt_understand", "owner_message_held", "claims", "claims_empty"];
 
 const NAMES: Record<string, [string, string]> = { en: ["hair colour", "box"], hi: ["हेयर कलर", "डिब्बा"], ml: ["ഹെയർ കളർ", "ബോക്സ്"], kn: ["ಹೇರ್ ಕಲರ್", "ಬಾಕ್ಸ್"] };
 
@@ -45,6 +45,8 @@ const PHRASES = [
   "po 12 received 4", "हेयर कलर खत्म", "रवि से 10 डिब्बा हेयर कलर मंगाओ", "ഷാംപൂ തീർന്നു", "ಶಾಂಪೂ ಮುಗಿದಿದೆ", "order ₹450 hair colour 3 box", "order 10.5 towels", "order 2x towels",
   // 25 Nov 2026: a number written against a letter or in a fraction is part of a name, never a quantity (the starter shop's "LED bulb 9W is low")
   "hair colour 9W is low", "5L shampoo is low", "1/2 inch towel is low", "order 3 2kg hair colour", "order 16A towels 4", "9W हेयर कलर खत्म", "9W ഷാംപൂ തീർന്നു", "9W ಶಾಂಪೂ ಮುಗಿದಿದೆ",
+  // 11 Dec 2026: the owner's "claims", this month or last
+  "claims", "claims last month", "supplier claims for last month", "पिछले महीने के क्लेम", "ക്ലെയിം", "കഴിഞ്ഞ മാസത്തെ ക്ലെയിം", "ಕಳೆದ ತಿಂಗಳ ಕ್ಲೇಮ್",
 ];
 
 export function generate(): string {

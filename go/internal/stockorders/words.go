@@ -53,12 +53,14 @@ type labels struct {
 }
 
 type langWords struct {
-	T      map[string]message `json:"t"`
-	Row    string             `json:"row"`
-	State  map[string]string  `json:"state"`
-	Labels labels             `json:"labels"`
-	Meta   []metaWord         `json:"meta"`
-	Stock  map[string]string  `json:"stock"`
+	T   map[string]message `json:"t"`
+	Row string             `json:"row"`
+	// ClaimRow is the claims list's row (templates.ts claimRowText): the same statusRow, written as "2 of 10 came right, take off ₹900".
+	ClaimRow string            `json:"claimRow"`
+	State    map[string]string `json:"state"`
+	Labels   labels            `json:"labels"`
+	Meta     []metaWord        `json:"meta"`
+	Stock    map[string]string `json:"stock"`
 }
 
 type allWords struct {
@@ -154,8 +156,8 @@ func numOf(v any) (float64, bool) {
 // jsString is String(n) of a number as JavaScript writes it.
 func jsString(f float64) string { return jsNum(f) }
 
-// value is one slot's text, or false when the record has no such fact.
-func (f facts) value(slot, lang string) (string, bool) {
+// value is one slot's text, or false when the record has no such fact. row is the row template the message's {lines} are written with (status or claims).
+func (f facts) value(slot, lang, row string) (string, bool) {
 	v, ok := f[slot]
 	if !ok || v == nil {
 		return "", false
@@ -167,7 +169,6 @@ func (f facts) value(slot, lang string) (string, bool) {
 	case "lines":
 		rows, _ := v.([]statusRow)
 		out := make([]string, len(rows))
-		row := wordsFor(lang).Row
 		for i, r := range rows {
 			out[i] = fillSlots(row, func(s string) (string, bool) {
 				switch s {
@@ -175,6 +176,8 @@ func (f facts) value(slot, lang string) (string, bool) {
 					return r.Ref, true
 				case "qty":
 					return strconv.FormatInt(r.Qty, 10), true
+				case "receivedQty":
+					return strconv.FormatInt(r.ReceivedQty, 10), true
 				case "itemName":
 					return r.ItemName, true
 				case "unitName":
@@ -222,13 +225,17 @@ func render(id string, f facts) (string, error) {
 			return "", fmt.Errorf("The record has no %s for this message.", need)
 		}
 	}
+	row := wordsFor(lang).Row
+	if id == "claims" {
+		row = wordsFor(lang).ClaimRow
+	}
 	return fillSlots(m.Text, func(s string) (string, bool) {
 		if s == "lines" || s == "options" || s == "refs" {
 			if _, there := f[s]; !there {
 				return "", true // `?? []`: an empty list
 			}
 		}
-		return f.value(s, lang)
+		return f.value(s, lang, row)
 	}), nil
 }
 
@@ -272,7 +279,7 @@ func templateMessage(ids []string, f facts, text, generic string) messaging.Temp
 			params := make([]string, 0, len(t.Params))
 			ok := true
 			for _, p := range t.Params {
-				v, there := f.value(p, lang)
+				v, there := f.value(p, lang, wordsFor(lang).Row)
 				ok = ok && there
 				params = append(params, v)
 			}

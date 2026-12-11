@@ -58,6 +58,7 @@ import { TEMPLATE_NAMES, STATE_WORDS, money, render } from "./language/templates
 import type { MessageFacts, StateKey, StatusRow, TemplateId } from "./language/templates.ts";
 import { templateMessage } from "./language/meta-templates.ts";
 import { checkApprovalMatches, checkApprovedSupplier, checkMessageMatchesRecord, checkOneOrderPerRequest, checkQuantity, checkSendOnlyWhenApproved, proposalChecks } from "./limits.ts";
+import { supplierClaims } from "../report/supplier-claims.ts";
 import { SKILL, approvalAction, createStore, currentLine, holdsBudget, isOpen, monthOf, nextOrderId, orderRefOf, reservedPaise, totalOfPaise, unansweredFor, unitPaiseOf } from "./order.ts";
 import type { Asking, PurchaseOrder, Store } from "./order.ts";
 import { quantityIn, readOwnerText, supplierIn, unitIn, padded } from "./reading.ts";
@@ -640,6 +641,23 @@ export function createAgent(deps: AgentDeps): Agent {
     await tellOwner(null, open.length === 0 ? "status_empty" : "status", { facts: { lines, budgetInr: settings.limits.monthlyBudgetInr, reservedInr: reserved, monthLabel: monthLabel(clock.now()) } });
   }
 
+  /**
+   * The owner's "claims" (owner, 11 Dec 2026): this month's (or last month's) deliveries marked short or wrong, and what to take off before paying, counted by
+   * report/supplier-claims.ts, the same function as `report/cli.ts claims`, so the WhatsApp reply and the accountant's CSV never differ. Reading only: nothing is sent to a supplier.
+   */
+  async function tellClaims(lastMonth: boolean): Promise<void> {
+    const now = localParts(clock.now(), tz);
+    const [year, monthNo] = lastMonth ? (now.month === 1 ? [now.year - 1, 12] : [now.year, now.month - 1]) : [now.year, now.month];
+    const summary = supplierClaims(settings, [...store.orders.values()], `${year}-${String(monthNo).padStart(2, "0")}`);
+    const language = ownerLanguage;
+    const lines: StatusRow[] = summary.suppliers.flatMap((s) => s.lines.map((l) => ({
+      ref: l.order, itemName: nameIn(itemOf(settings, l.itemId).names, language), unitName: nameIn(unitOf(settings, l.unitId).names, language), supplierName: s.supplier,
+      qty: l.ordered, receivedQty: l.received, totalInr: l.claimPaise / 100, stateWord: "",
+    })));
+    const label = `${MONTH_NAMES.en[monthNo - 1]} ${year}`;
+    await tellOwner(null, lines.length === 0 ? "claims_empty" : "claims", { facts: { lines, totalInr: summary.totalPaise / 100, monthLabel: label } });
+  }
+
   // ---- reading a request and asking what it cannot tell -------------------------------------------------------------------------
 
   /** Settle a request on one line and a quantity, or ask for the quantity. */
@@ -738,13 +756,14 @@ export function createAgent(deps: AgentDeps): Agent {
     // may tighten (chat-limits.ts) is the assistant's, so it makes a limit card; without the assistant it stays a status question as before.
     if (assistant && reading.kind === "status" && looksLikeLimitRule(m.text, CHAT_LIMITS) && (await assistant.onOwnerMessage(m))) return;
     // an answer to a question of ours comes first, unless the owner wrote a new request or a command
-    if (store.asking && !(reading.kind === "command" || reading.kind === "status" || (reading.kind === "order" && reading.item))) {
+    if (store.asking && !(reading.kind === "command" || reading.kind === "status" || reading.kind === "claims" || (reading.kind === "order" && reading.item))) {
       if (await onAnswer(m, store.asking)) return;
     } else if (store.asking && m.reply?.id.startsWith("pick:")) {
       if (await onAnswer(m, store.asking)) return;
     }
     switch (reading.kind) {
       case "status": await tellStatus(); return;
+      case "claims": await tellClaims(reading.lastMonth); return;
       case "command": {
         const named = reading.ref ? store.orders.get(reading.ref) : undefined;
         if (await afterApproval(reading, named)) return;

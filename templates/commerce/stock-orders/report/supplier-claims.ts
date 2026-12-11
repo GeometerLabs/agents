@@ -4,8 +4,8 @@
 //
 // Why a separate summary and not a line in the monthly report: the monthly report is a signed format with a Go twin and cross-checked
 // vectors (go/internal/stockordersreport), so a new field there changes the signed format in two languages at once. This summary reads the
-// same saved orders and signs nothing. It is in English only for now: the owner's WhatsApp words in hi, ml and kn need the owner's review
-// before an agent sends them (Deferred.md).
+// same saved orders and signs nothing. The CSV and text here are English, for the accountant; the owner's WhatsApp "claims" reply (agent.ts
+// tellClaims, Go internal/stockorders claims.go) counts with this same function and names items in the owner's language.
 //
 // Nothing here is estimated. A short delivery is (ordered - received) x the unit price on the order; a wrong item is the whole order, because
 // none of what was ordered came. The unit price is the one the owner approved on the order, not today's catalogue price.
@@ -18,6 +18,9 @@ export interface ClaimLine {
   order: string;
   item: string;
   unit: string;
+  /** The item and unit ids, so a message can name them in the owner's language (the WhatsApp "claims" reply); item and unit above stay English for the CSV. */
+  itemId: string;
+  unitId: string;
   kind: "short" | "wrong_item";
   ordered: number;
   received: number;
@@ -56,6 +59,8 @@ export function supplierClaims(settings: Settings, orders: PurchaseOrder[], mont
       order: o.id,
       item: english(settings.items.find((i) => i.id === o.item)?.names, o.item),
       unit: english(settings.units.find((u) => u.id === o.unit)?.names, o.unit),
+      itemId: o.item,
+      unitId: o.unit,
       kind: o.receipt === "wrong_item" ? "wrong_item" : "short",
       ordered: o.qty,
       received: o.receipt === "wrong_item" ? 0 : o.receivedQty,

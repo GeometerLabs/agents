@@ -682,6 +682,18 @@
    "check": "allow"
   },
   {
+   "language": "hi",
+   "id": "claims",
+   "text": "Nov 2026 के सप्लायर क्लेम: पैसे देने से पहले ₹2,106 काटें।\npo-7: Ravi Traders, हेयर कलर (डिब्बा), 12 में से 4 सही आए, ₹2,106 काटें\nहर रकम ऑर्डर पर लिखी कीमत से है। पिछले महीने के लिए \"claims last month\" लिखें।",
+   "check": "allow"
+  },
+  {
+   "language": "hi",
+   "id": "claims_empty",
+   "text": "Nov 2026 में कोई सप्लायर क्लेम नहीं है। कोई डिलीवरी कम या गलत नहीं लिखी गई।",
+   "check": "allow"
+  },
+  {
    "language": "en",
    "id": "supplier_order",
    "text": "New order po-7 from Glow Unisex Salon: 12 × hair colour (box), ₹175.50 per box, total ₹2,106. Please reply OK to confirm you can supply it, or NO if you cannot.",
@@ -937,6 +949,18 @@
    "language": "en",
    "id": "owner_message_held",
    "text": "I held back a message about order po-7 because it did not match my record. Nothing wrong was sent. Please check the order.",
+   "check": "allow"
+  },
+  {
+   "language": "en",
+   "id": "claims",
+   "text": "Supplier claims for Nov 2026: take ₹2,106 off before you pay.\npo-7: Ravi Traders, hair colour (box), 4 of 12 came right, take off ₹2,106\nEach amount uses the price on the order. Reply \"claims last month\" for last month.",
+   "check": "allow"
+  },
+  {
+   "language": "en",
+   "id": "claims_empty",
+   "text": "No supplier claims for Nov 2026. No delivery was marked short or wrong.",
    "check": "allow"
   },
   {
@@ -1198,6 +1222,18 @@
    "check": "allow"
   },
   {
+   "language": "ml",
+   "id": "claims",
+   "text": "Nov 2026-ലെ വിതരണക്കാരുടെ ക്ലെയിമുകൾ: പണം നൽകുന്നതിന് മുമ്പ് ₹2,106 കുറയ്ക്കുക.\npo-7: Ravi Traders, ഹെയർ കളർ (ബോക്സ്), 12-ൽ 4 ശരിയായി എത്തി, ₹2,106 കുറയ്ക്കുക\nഓരോ തുകയും ഓർഡറിലെ വിലയിലാണ്. കഴിഞ്ഞ മാസത്തേത് കാണാൻ \"claims last month\" എന്ന് നൽകൂ.",
+   "check": "allow"
+  },
+  {
+   "language": "ml",
+   "id": "claims_empty",
+   "text": "Nov 2026-ൽ വിതരണക്കാരുടെ ക്ലെയിമുകളൊന്നുമില്ല. ഒരു ഡെലിവറിയും കുറവായോ തെറ്റായോ രേഖപ്പെടുത്തിയിട്ടില്ല.",
+   "check": "allow"
+  },
+  {
    "language": "kn",
    "id": "supplier_order",
    "text": "ಹೊಸ ಆರ್ಡರ್ po-7 (Glow Unisex Salon ಅವರಿಂದ): 12 × ಹೇರ್ ಕಲರ್ (ಬಾಕ್ಸ್), ಒಂದು ಬಾಕ್ಸ್ಗೆ ₹175.50, ಒಟ್ಟು ₹2,106. ಇದನ್ನು ಪೂರೈಸಲು ಸಾಧ್ಯವಾದರೆ \"OK\" ಎಂದು, ಸಾಧ್ಯವಿಲ್ಲದಿದ್ದರೆ \"NO\" ಎಂದು ಉತ್ತರಿಸಿ.",
@@ -1453,6 +1489,18 @@
    "language": "kn",
    "id": "owner_message_held",
    "text": "ಆರ್ಡರ್ po-7 ಬಗ್ಗೆ ಒಂದು ಸಂದೇಶ ನನ್ನ ದಾಖಲೆಗೆ ಹೊಂದದ ಕಾರಣ ತಡೆಹಿಡಿದಿದ್ದೇನೆ. ತಪ್ಪಾದದ್ದು ಏನೂ ಹೋಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಆರ್ಡರ್ ನೋಡಿ.",
+   "check": "allow"
+  },
+  {
+   "language": "kn",
+   "id": "claims",
+   "text": "Nov 2026 ರ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳು: ಹಣ ಕೊಡುವ ಮೊದಲು ₹2,106 ಕಡಿತಗೊಳಿಸಿ.\npo-7: Ravi Traders, ಹೇರ್ ಕಲರ್ (ಬಾಕ್ಸ್), 12 ರಲ್ಲಿ 4 ಸರಿಯಾಗಿ ಬಂದಿವೆ, ₹2,106 ಕಡಿತಗೊಳಿಸಿ\nಪ್ರತಿ ಮೊತ್ತವೂ ಆರ್ಡರ್‌ನಲ್ಲಿರುವ ಬೆಲೆಯಲ್ಲಿದೆ. ಕಳೆದ ತಿಂಗಳದ್ದಕ್ಕೆ \"claims last month\" ಎಂದು ಬರೆಯಿರಿ.",
+   "check": "allow"
+  },
+  {
+   "language": "kn",
+   "id": "claims_empty",
+   "text": "Nov 2026 ರಲ್ಲಿ ಪೂರೈಕೆದಾರರ ಕ್ಲೇಮ್‌ಗಳಿಲ್ಲ. ಯಾವುದೇ ಡೆಲಿವರಿಯನ್ನು ಕಡಿಮೆ ಅಥವಾ ತಪ್ಪು ಎಂದು ಗುರುತಿಸಿಲ್ಲ.",
    "check": "allow"
   }
  ],
@@ -1813,6 +1861,18 @@
    "parameters": null
   },
   {
+   "language": "hi",
+   "id": "claims",
+   "name": "generic",
+   "parameters": null
+  },
+  {
+   "language": "hi",
+   "id": "claims_empty",
+   "name": "generic",
+   "parameters": null
+  },
+  {
    "language": "en",
    "id": "supplier_order",
    "name": "stock_order_to_supplier",
@@ -2168,6 +2228,18 @@
    "parameters": null
   },
   {
+   "language": "en",
+   "id": "claims",
+   "name": "generic",
+   "parameters": null
+  },
+  {
+   "language": "en",
+   "id": "claims_empty",
+   "name": "generic",
+   "parameters": null
+  },
+  {
    "language": "ml",
    "id": "supplier_order",
    "name": "stock_order_to_supplier",
@@ -2523,6 +2595,18 @@
    "parameters": null
   },
   {
+   "language": "ml",
+   "id": "claims",
+   "name": "generic",
+   "parameters": null
+  },
+  {
+   "language": "ml",
+   "id": "claims_empty",
+   "name": "generic",
+   "parameters": null
+  },
+  {
    "language": "kn",
    "id": "supplier_order",
    "name": "stock_order_to_supplier",
@@ -2874,6 +2958,18 @@
   {
    "language": "kn",
    "id": "owner_message_held",
+   "name": "generic",
+   "parameters": null
+  },
+  {
+   "language": "kn",
+   "id": "claims",
+   "name": "generic",
+   "parameters": null
+  },
+  {
+   "language": "kn",
+   "id": "claims_empty",
    "name": "generic",
    "parameters": null
   }
@@ -3261,6 +3357,62 @@
     "lowStock": true,
     "mentionsOrder": true,
     "item": "shampoo"
+   },
+   "qty": null
+  },
+  {
+   "text": "claims",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": false
+   },
+   "qty": null
+  },
+  {
+   "text": "claims last month",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": true
+   },
+   "qty": null
+  },
+  {
+   "text": "supplier claims for last month",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": true
+   },
+   "qty": null
+  },
+  {
+   "text": "पिछले महीने के क्लेम",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": true
+   },
+   "qty": null
+  },
+  {
+   "text": "ക്ലെയിം",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": false
+   },
+   "qty": null
+  },
+  {
+   "text": "കഴിഞ്ഞ മാസത്തെ ക്ലെയിം",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": true
+   },
+   "qty": null
+  },
+  {
+   "text": "ಕಳೆದ ತಿಂಗಳ ಕ್ಲೇಮ್",
+   "reading": {
+    "kind": "claims",
+    "lastMonth": true
    },
    "qty": null
   }
