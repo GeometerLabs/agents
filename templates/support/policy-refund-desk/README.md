@@ -21,6 +21,36 @@ Expected output includes:
 
 Add `--details` to inspect the checks recorded for each situation.
 
+## First meeting with a client: replay last month's refunds
+
+Before anything is turned on, ask the support lead to export last month's refunds and store credits as a CSV. The replay runs each one through their own rules, oldest first, and counts what the rules would have stopped or held. It is read-only. It writes nothing outside a temporary folder and moves no money.
+
+```sh
+cd agents/go && go build -o bin/refund-desk ./cmd/refund-desk
+bin/refund-desk replay \
+  --settings ../templates/support/policy-refund-desk/settings/acme-saas.example.json \
+  --payouts ../templates/support/policy-refund-desk/examples/past-payouts.example.csv \
+  --csv replay.csv
+```
+
+On the example file it prints:
+
+```text
+10 past refunds and credits, 16,195 INR paid out.
+
+Your rules would have stopped or held 6 of them, 10,197 INR.
+  Paid twice, or more than the order had left                      2   2,498 INR
+  Got both a refund and a store credit                             1   800 INR
+  Paid after the return window                                     1   1,200 INR
+  Paid for a reason or plan your policy does not cover             2   5,699 INR
+  Would wait for your OK (above the auto limit or an exception)    1   3,000 INR
+  Would close on its own                                           3   2,998 INR
+```
+
+The CSV needs these columns: `ticket_id`, `order_id`, `action` (`refund` or `credit`), `amount`, `reason`, `order_paid`, `purchased_on`, `ticket_on`. The columns `currency`, `paid_on` and `plan_tier` are optional. Amounts are in whole currency units with up to two decimals. Dates are `YYYY-MM-DD`. A bad file prints every line error at once. `--csv` writes one line per payout with its finding, and `--json` prints the whole report.
+
+The replay uses the same rule code as the live desk (`evaluateInternal`), so a finding in the replay is the verdict the desk would give. The numbers are only as good as the export: a payout missing from the file cannot be counted.
+
 ## Two operating modes
 
 | Mode | Setting | What it does |

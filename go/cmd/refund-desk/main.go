@@ -6,6 +6,7 @@
 //	refund-desk --client <folder> [--listen 127.0.0.1:8790] [--billing-url http://127.0.0.1:4010]
 //	refund-desk health <url>
 //	refund-desk hand-check [--settings <file>] [--json]
+//	refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]
 package main
 
 import (
@@ -42,6 +43,9 @@ func main() {
 	if args[0] == "hand-check" {
 		os.Exit(runHandCheckCLI(args[1:]))
 	}
+	if args[0] == "replay" {
+		os.Exit(runReplayCLI(args[1:]))
+	}
 	if err := runServerCLI(args); err != nil {
 		fmt.Fprintln(os.Stderr, "refund-desk:", err.Error())
 		os.Exit(1)
@@ -62,6 +66,9 @@ func printUsage() {
   refund-desk --client <folder> [--listen 127.0.0.1:8790] [--billing-url <url>]
   refund-desk health <url>
   refund-desk hand-check [--settings <file>] [--json]
+  refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]
+      Read-only: runs last month's refunds and credits through your rules and
+      counts what they would have stopped or held. Moves no money.
 
 Environment variables (when running --client):
   LISTEN_ADDR         HTTP listen address (default 127.0.0.1:8790)
@@ -129,6 +136,85 @@ func runHandCheckCLI(args []string) int {
 	}
 	if report.Failed > 0 {
 		return 1
+	}
+	return 0
+}
+
+// runReplayCLI prints the read-only replay of past payouts. It exits 2 for a
+// bad settings or CSV file (with every line error listed) and 0 otherwise:
+// findings are the report, not a failure.
+func runReplayCLI(args []string) int {
+	var settingsPath, payoutsPath, csvOut string
+	var asJSON bool
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--json":
+			asJSON = true
+		case "--settings", "--payouts", "--csv":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "%s requires a file path\n", args[i])
+				return 2
+			}
+			switch args[i] {
+			case "--settings":
+				settingsPath = args[i+1]
+			case "--payouts":
+				payoutsPath = args[i+1]
+			default:
+				csvOut = args[i+1]
+			}
+			i++
+		default:
+			fmt.Fprintf(os.Stderr, "unknown option for replay: %s\n", args[i])
+			return 2
+		}
+	}
+	if settingsPath == "" || payoutsPath == "" {
+		fmt.Fprintln(os.Stderr, "Usage: refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]")
+		return 2
+	}
+	settings, err := refunddesk.LoadSettingsFile(settingsPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 2
+	}
+	f, err := os.Open(payoutsPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 2
+	}
+	rows, err := refunddesk.ParseReplayCSV(f, settings.Currency)
+	f.Close()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 2
+	}
+
+	tmpDir, err := os.MkdirTemp("", "refund-desk-replay-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	defer os.RemoveAll(tmpDir)
+	report, err := refunddesk.RunReplay(tmpDir, settings, rows)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 1
+	}
+	if csvOut != "" {
+		if err := os.WriteFile(csvOut, []byte(refunddesk.ReplayCSV(report)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			return 1
+		}
+	}
+	if asJSON {
+		raw, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Println(string(raw))
+	} else {
+		fmt.Print(refunddesk.ReplayText(report))
+		if csvOut != "" {
+			fmt.Printf("One line per payout: %s\n", csvOut)
+		}
 	}
 	return 0
 }
