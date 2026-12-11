@@ -72,8 +72,12 @@ type JobCard struct {
 	Discount               *discounts.Deal `json:"discount,omitempty"`
 	HandoverAtMs           int64           `json:"handoverAtMs,omitempty"`
 	HandoverBy             string          `json:"handoverBy,omitempty"`
-	CreatedAtMs            int64           `json:"createdAtMs"`
-	UpdatedAtMs            int64           `json:"updatedAtMs"`
+	// WarrantyUntil and NextServiceOn are shop-local dates (YYYY-MM-DD) set at handover when the
+	// shop turned on the "aftercare" block. Empty means no warranty / no service contract on this job.
+	WarrantyUntil string `json:"warrantyUntil,omitempty"`
+	NextServiceOn string `json:"nextServiceOn,omitempty"`
+	CreatedAtMs   int64  `json:"createdAtMs"`
+	UpdatedAtMs   int64  `json:"updatedAtMs"`
 }
 
 // EstimateItem is one line item of a repair estimate or alteration fee.
@@ -128,7 +132,7 @@ type VisitBooking struct {
 type PaymentRecord struct {
 	ID          string `json:"id"`
 	JobID       string `json:"jobId"`
-	Kind        string `json:"kind"`   // "visit_advance" | "balance" | "full"
+	Kind        string `json:"kind"` // "visit_advance" | "balance" | "full"
 	AmountInr   int64  `json:"amountInr"`
 	Method      string `json:"method"` // "upi_owner_marked" | "razorpay_verified" | "cash_owner_marked"
 	Reference   string `json:"reference,omitempty"`
@@ -436,10 +440,47 @@ BEGIN
 END;
 `
 
+// aftercareColumns are the job-card columns added after the first release (warranty and service
+// reminders). They are added with ALTER TABLE, never in jobsSchema, so a database created by an
+// older build keeps working: the same migration runs on a new file and on an old one.
+var aftercareColumns = []struct{ name, ddl string }{
+	{"warranty_until", "TEXT NOT NULL DEFAULT ''"},
+	{"next_service_on", "TEXT NOT NULL DEFAULT ''"},
+	// 0 = the reminder has not been claimed yet; otherwise the time it was queued (at-most-once marker).
+	{"warranty_reminder_sent_at_ms", "INTEGER NOT NULL DEFAULT 0"},
+	{"service_reminder_sent_at_ms", "INTEGER NOT NULL DEFAULT 0"},
+}
+
 func (s *Store) migrate() error {
 	return s.inTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(jobsSchema)
-		return err
+		if _, err := tx.Exec(jobsSchema); err != nil {
+			return err
+		}
+		// Add any aftercare column the table does not have yet (idempotent, safe on existing data).
+		have := map[string]bool{}
+		rows, err := tx.Query("SELECT name FROM pragma_table_info('jobs')")
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
+				return err
+			}
+			have[n] = true
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, c := range aftercareColumns {
+			if !have[c.name] {
+				if _, err := tx.Exec("ALTER TABLE jobs ADD COLUMN " + c.name + " " + c.ddl); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 }
 
@@ -550,7 +591,7 @@ func scanJob(row interface{ Scan(...any) error }) (*JobCard, error) {
 		&j.ItemDesc, &j.BrandOrGarment, &j.FaultOrNotes, &j.PhotoRef, &j.TrialDate,
 		&statusStr, &prevStr, &j.DisputeReason, &j.DisputedAtMs, &j.DisputeResolvedBy, &j.DisputeResolvedAtMs,
 		&j.CurrentEstimateVersion, &j.ApprovedEstimateVer, &j.ApprovedTotalInr, &j.ApprovedTotalHash,
-		&j.EstimateTotalInr, &discJSON, &j.HandoverAtMs, &j.HandoverBy, &j.CreatedAtMs, &j.UpdatedAtMs,
+		&j.EstimateTotalInr, &discJSON, &j.HandoverAtMs, &j.HandoverBy, &j.WarrantyUntil, &j.NextServiceOn, &j.CreatedAtMs, &j.UpdatedAtMs,
 	)
 	if err != nil {
 		return nil, err
@@ -571,7 +612,7 @@ const jobSelectCols = `id, mode, customer_phone, customer_name, language,
 	item_desc, brand_or_garment, fault_or_notes, photo_ref, trial_date,
 	status, prev_status_before_dispute, dispute_reason, disputed_at_ms, dispute_resolved_by, dispute_resolved_at_ms,
 	current_estimate_version, approved_estimate_version, approved_total_inr, approved_total_hash,
-	estimate_total_inr, discount_json, handover_at_ms, handover_by, created_at_ms, updated_at_ms`
+	estimate_total_inr, discount_json, handover_at_ms, handover_by, warranty_until, next_service_on, created_at_ms, updated_at_ms`
 
 // GetJob loads one job card by ID.
 func (s *Store) GetJob(id string) (*JobCard, error) {
@@ -1033,7 +1074,10 @@ func (s *Store) MarkReadyAndQueueNotice(jobID, actor string, target JobStatus, n
 }
 
 // RecordHandover records physical handover separately from payment settlement.
-func (s *Store) RecordHandover(jobID, actor string, nowMs int64) (*JobCard, int64, error) {
+// after carries the warranty and next-service dates (empty strings when the shop has no aftercare);
+// they are written in the SAME transaction as the status change so a crash can never leave a
+// handed-over job without its dates.
+func (s *Store) RecordHandover(jobID, actor string, nowMs int64, after AftercareDates) (*JobCard, int64, error) {
 	var updatedJob *JobCard
 	var balanceInr int64
 	err := s.inTx(func(tx *sql.Tx) error {
@@ -1063,6 +1107,12 @@ func (s *Store) RecordHandover(jobID, actor string, nowMs int64) (*JobCard, int6
 		if _, err := tx.Exec("UPDATE jobs SET status = ?, handover_at_ms = ?, handover_by = ?, updated_at_ms = ? WHERE id = ?",
 			string(nextStatus), nowMs, actor, nowMs, jobID); err != nil {
 			return err
+		}
+		if after.WarrantyUntil != "" || after.NextServiceOn != "" {
+			if _, err := tx.Exec("UPDATE jobs SET warranty_until = ?, next_service_on = ? WHERE id = ?",
+				after.WarrantyUntil, after.NextServiceOn, jobID); err != nil {
+				return err
+			}
 		}
 		updatedJob, err = getJobTx(tx, jobID)
 		if err != nil {

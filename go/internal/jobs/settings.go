@@ -22,18 +22,20 @@ var SupportedLanguages = []string{"en", "hi", "ml", "kn"}
 
 // Settings holds the validated configuration for one Repair or Alteration shop.
 type Settings struct {
-	Mode      Mode                `json:"mode"`
-	Name      string              `json:"name"`
-	Address   string              `json:"address"`
-	Timezone  string              `json:"timezone"`
-	Languages []string            `json:"languages"`
-	Owner     OwnerSettings       `json:"owner"`
-	Facts     Facts               `json:"facts"`
-	Visit     *VisitSettings      `json:"visit,omitempty"`
-	Estimate  EstimateSettings    `json:"estimate"`
-	Staff     []StaffMember       `json:"staff"`
-	Payment   PaymentSettings     `json:"payment"`
-	Refund    RefundSettings      `json:"refund"`
+	Mode      Mode             `json:"mode"`
+	Name      string           `json:"name"`
+	Address   string           `json:"address"`
+	Timezone  string           `json:"timezone"`
+	Languages []string         `json:"languages"`
+	Owner     OwnerSettings    `json:"owner"`
+	Facts     Facts            `json:"facts"`
+	Visit     *VisitSettings   `json:"visit,omitempty"`
+	Estimate  EstimateSettings `json:"estimate"`
+	Staff     []StaffMember    `json:"staff"`
+	Payment   PaymentSettings  `json:"payment"`
+	Refund    RefundSettings   `json:"refund"`
+	// Aftercare is the optional warranty / service-reminder block (repair mode only). Nil = off.
+	Aftercare *AftercareSettings  `json:"aftercare,omitempty"`
 	Discounts *discounts.Settings `json:"-"`
 }
 
@@ -114,6 +116,14 @@ type UPISettings struct {
 // RefundSettings configures visit-advance refund ceilings.
 type RefundSettings struct {
 	LimitInr int64 `json:"limitInr"`
+}
+
+// AftercareSettings turns on warranty and service reminders for repair shops. Every number is
+// optional: 0 means "this part is off". The whole block absent means the feature is off.
+type AftercareSettings struct {
+	WarrantyDays       int `json:"warrantyDays"`       // repair warranty length, counted from handover
+	ServiceEveryMonths int `json:"serviceEveryMonths"` // service-contract (AMC) interval, from handover
+	RemindDaysBefore   int `json:"remindDaysBefore"`   // how early the reminder goes out (default 7)
 }
 
 // OwnerMarked reports whether payments are confirmed manually by the owner (UPI).

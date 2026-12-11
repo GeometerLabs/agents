@@ -340,6 +340,11 @@ func ParseSettings(raw []byte) (*Settings, []string) {
 		}
 	}
 
+	// Optional aftercare block: warranty and service reminders (repair shops only, off when absent)
+	if rawAft, has := m["aftercare"]; has && rawAft != nil {
+		s.Aftercare = readAftercare(rawAft, s.Mode, add)
+	}
+
 	// Optional discounts block (reuses internal/discounts)
 	if rawDisc, hasDisc := m["discounts"]; hasDisc && rawDisc != nil {
 		if !s.Estimate.AllowDiscounts {
@@ -380,4 +385,44 @@ func readStringSlice(v any) []string {
 		}
 	}
 	return out
+}
+
+// readAftercare validates the optional "aftercare" block. The limits are generous sanity bounds
+// (ten years of warranty, ten years between services) so a typo such as 9000 days is caught with a
+// plain reason instead of silently scheduling reminders for the next century.
+func readAftercare(raw any, mode Mode, add func(string)) *AftercareSettings {
+	am, ok := raw.(map[string]any)
+	if !ok {
+		add(`"aftercare" must be an object such as {"warrantyDays": 90, "serviceEveryMonths": 6, "remindDaysBefore": 7}.`)
+		return nil
+	}
+	if mode != ModeRepair {
+		add(`"aftercare" is only for "repair" mode. Alteration shops have no warranty or service reminders.`)
+		return nil
+	}
+	a := &AftercareSettings{RemindDaysBefore: 7}
+	read := func(key string, max int64, dst *int, unit string) {
+		v, present := am[key]
+		if !present {
+			return
+		}
+		n, ok := wholeInt(v)
+		if !ok || n < 0 || n > max {
+			add(fmt.Sprintf(`"aftercare.%s" must be a whole number of %s between 0 (off) and %d.`, key, unit, max))
+			return
+		}
+		*dst = int(n)
+	}
+	read("warrantyDays", 3650, &a.WarrantyDays, "days")
+	read("serviceEveryMonths", 120, &a.ServiceEveryMonths, "months")
+	// remindDaysBefore: absent or 0 keeps the default of 7 days.
+	var remind int
+	read("remindDaysBefore", 60, &remind, "days")
+	if remind > 0 {
+		a.RemindDaysBefore = remind
+	}
+	if a.WarrantyDays == 0 && a.ServiceEveryMonths == 0 {
+		return nil // block present but everything 0 = off
+	}
+	return a
 }

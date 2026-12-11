@@ -159,7 +159,7 @@ func (a *Agent) RecordHandover(ctx context.Context, staffPhone, jobID string) (*
 		_ = a.Store.AppendAudit(a.Now(), jobID, staffPhone, "handover", "blocked", "handover-separate-from-payment", map[string]any{"reason": "unauthorized"})
 		return nil, 0, ErrUnauthorizedStaff
 	}
-	j, balanceInr, err := a.Store.RecordHandover(jobID, a.Settings.ActorName(staffPhone), a.Now())
+	j, balanceInr, err := a.Store.RecordHandover(jobID, a.Settings.ActorName(staffPhone), a.Now(), a.aftercareDatesAt(a.Now()))
 	if err != nil {
 		return nil, 0, err
 	}
