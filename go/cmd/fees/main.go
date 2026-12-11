@@ -4,7 +4,8 @@
 //	INTERNAL_TOKEN_FILE=token.txt CHANNEL_TOKEN_FILE=channel.txt RECORD_KEY_FILE=record.key fees --client <folder>
 //	fees health <url>      one GET of the address (the container's health check); exit 0 on a 200, else 1
 //	fees invoices-csv --in <export.csv> --columns 'buyer_name=Party Name,phone=Mobile,...' [--max-inr N] [--owner +91...]
-//	                       checks an accountant's invoice export with the agent's own CSV rules and prints the standard CSV to send
+//	                       checks an accountant's invoice export with the agent's own CSV rules (amounts like ₹1,23,456.00 and
+//	                       day-first dates like 15/12/2026 are accepted) and prints the standard CSV to send
 //	                       after "csv" on WhatsApp (internal/fees invoices_columns.go); exit 1 with line-numbered errors otherwise
 //
 // The folder, the token files, the environment and the test clock are the TypeScript runtime's (and cmd/bookings'), so a centre's folder starts on either runtime. A "live" centre
@@ -89,6 +90,11 @@ func invoicesCSV(args []string) int {
 			fmt.Fprintln(os.Stderr, err.Error())
 			return 1
 		}
+	}
+	// Amounts like "₹1,23,456.00" and day-first dates like 15/12/2026 are rewritten into the standard form; values are not changed.
+	if text, err = fees.NormalizeInvoiceValues(text); err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		return 1
 	}
 	seeds, errs := fees.ParseInvoicesCSV(text, *maxInr, *owner)
 	if len(errs) > 0 {

@@ -62,3 +62,38 @@ func TestInvoiceColumnsRefuseWrongMappings(t *testing.T) {
 		t.Fatalf("expected one line-2 error for the amount and date, got %v", errs)
 	}
 }
+
+func TestInvoiceValuesNormalizeFormatsOnly(t *testing.T) {
+	// Accounting exports write money and dates their own way. Format changes are made; a value change (paise) is not.
+	head := "buyer_name,phone,invoice_no,amount,due_date\n"
+	good, err := NormalizeInvoiceValues(head +
+		"A,+919845011111,1,\"₹1,23,456.00\",15/12/2026\n" +
+		"B,+919845022222,2,Rs. 9200,5-Dec-26\n" +
+		"C,+919845033333,3,\"18,500\",15 December 2026\n")
+	if err != nil {
+		t.Fatalf("NormalizeInvoiceValues: %v", err)
+	}
+	seeds, errs := ParseInvoicesCSV(good, 500_000, "")
+	if len(errs) != 0 || len(seeds) != 3 {
+		t.Fatalf("expected 3 good rows, got %d, errs=%v", len(seeds), errs)
+	}
+	want := []struct {
+		amt int64
+		due string
+	}{{123456, "2026-12-15"}, {9200, "2026-12-05"}, {18500, "2026-12-15"}}
+	for i, w := range want {
+		if seeds[i].AmountInr != w.amt || seeds[i].DueDate != w.due {
+			t.Errorf("row %d = %d %s, want %d %s", i+2, seeds[i].AmountInr, seeds[i].DueDate, w.amt, w.due)
+		}
+	}
+	// Paise are not rounded away, and a date that does not exist is refused, each by its own line.
+	bad, err := NormalizeInvoiceValues(head +
+		"D,+919845044444,4,12500.50,2026-12-15\n" +
+		"E,+919845055555,5,700,31/02/2026\n")
+	if err != nil {
+		t.Fatalf("NormalizeInvoiceValues: %v", err)
+	}
+	if _, errs := ParseInvoicesCSV(bad, 500_000, ""); len(errs) != 2 || errs[0].Line != 2 || !strings.Contains(errs[0].Reason, `"12500.50"`) || errs[1].Line != 3 {
+		t.Fatalf("expected line 2 (paise) and line 3 (31 Feb) errors, got %v", errs)
+	}
+}

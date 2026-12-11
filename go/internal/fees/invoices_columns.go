@@ -8,12 +8,16 @@ package fees
 // once, with --columns. The rows are then checked by the same ParseInvoicesCSV the live agent uses, so a file that passes here
 // imports the same way on WhatsApp. Presets can be added later from real export headers.
 //
-// Only headers are mapped. Values still have to be in the formats ParseInvoicesCSV accepts (whole rupees, YYYY-MM-DD dates,
-// +country-code phone numbers); a row that is not is reported with its line number, never changed silently.
+// RemapInvoicesCSV maps headers only. NormalizeInvoiceValues (added 11 Dec 2026) then rewrites the two formats accounting
+// exports differ on most, without changing any value: "₹1,23,456.00" becomes 123456 and "15/12/2026" or "15-Dec-26" becomes
+// 2026-12-15 (day first, the Indian order). An amount with paise is left as it is, so ParseInvoicesCSV reports it by line:
+// rounding would change the money asked for, and that is the owner's call. The live WhatsApp "csv" path stays strict; only
+// the `fees invoices-csv` command normalizes, so what it prints is already in the standard form.
 
 import (
 	"encoding/csv"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -128,6 +132,97 @@ func WriteInvoicesCSV(seeds []InvoiceSeed) string {
 	}
 	w.Flush()
 	return b.String()
+}
+
+var (
+	amountRe   = regexp.MustCompile(`^(\d+)(?:\.(\d{1,2}))?$`)
+	numDateRe  = regexp.MustCompile(`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})$`)
+	nameDateRe = regexp.MustCompile(`^(\d{1,2})[\- ]([A-Za-z]{3,9})[\- ,]+(\d{4}|\d{2})$`)
+	monthNames = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
+)
+
+// NormalizeInvoiceValues rewrites the amount and due_date cells of a standard-header CSV into the forms ParseInvoicesCSV
+// accepts, when that changes only the format. Anything it cannot rewrite safely is left as it is for ParseInvoicesCSV to report.
+func NormalizeInvoiceValues(raw string) (string, error) {
+	r := csv.NewReader(strings.NewReader(strings.ReplaceAll(raw, "\r\n", "\n")))
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	rows, err := r.ReadAll()
+	if err != nil {
+		return "", fmt.Errorf("could not read the CSV: %v", err)
+	}
+	if len(rows) == 0 {
+		return raw, nil
+	}
+	amountCol, dueCol := -1, -1
+	for i, h := range rows[0] {
+		switch strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\ufeff"))) {
+		case "amount":
+			amountCol = i
+		case "due_date":
+			dueCol = i
+		}
+	}
+	for _, row := range rows[1:] {
+		if amountCol >= 0 && amountCol < len(row) {
+			row[amountCol] = normalizeAmount(row[amountCol])
+		}
+		if dueCol >= 0 && dueCol < len(row) {
+			row[dueCol] = normalizeDate(row[dueCol])
+		}
+	}
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	if err := w.WriteAll(rows); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// normalizeAmount drops a rupee sign or "Rs"/"INR", spaces, commas (Indian or Western grouping) and zero paise. Non-zero paise
+// are not rounded: the cell comes back unchanged.
+func normalizeAmount(cell string) string {
+	s := strings.TrimSpace(cell)
+	for _, p := range []string{"₹", "INR", "Rs.", "Rs", "rs.", "rs"} {
+		s = strings.TrimSpace(strings.TrimPrefix(s, p))
+	}
+	s = strings.ReplaceAll(strings.ReplaceAll(s, ",", ""), " ", "")
+	m := amountRe.FindStringSubmatch(s)
+	if m == nil || strings.Trim(m[2], "0") != "" {
+		return cell
+	}
+	return strings.TrimLeft(m[1], "0")
+}
+
+// normalizeDate turns day-first dates (15/12/2026, 15-12-26, 15.12.2026, 15-Dec-2026, 15 December 2026) into YYYY-MM-DD.
+// A two-digit year is 20YY. A date that does not exist (31/02) is still rewritten, so ParseInvoicesCSV refuses it by line.
+func normalizeDate(cell string) string {
+	s := strings.TrimSpace(cell)
+	var day, month int
+	var year string
+	if m := numDateRe.FindStringSubmatch(s); m != nil {
+		day, _ = strconv.Atoi(m[1])
+		month, _ = strconv.Atoi(m[2])
+		year = m[3]
+	} else if m := nameDateRe.FindStringSubmatch(s); m != nil {
+		day, _ = strconv.Atoi(m[1])
+		name := strings.ToLower(m[2])
+		for i, mn := range monthNames {
+			if strings.HasPrefix(name, mn) {
+				month = i + 1
+			}
+		}
+		year = m[3]
+	} else {
+		return cell
+	}
+	if month < 1 || month > 12 || day < 1 {
+		return cell
+	}
+	if len(year) == 2 {
+		year = "20" + year
+	}
+	return fmt.Sprintf("%s-%02d-%02d", year, month, day)
 }
 
 func sortedKeys(m map[string]string) []string {
