@@ -90,3 +90,120 @@ func TestAftercareAddMonthsClampsToMonthEnd(t *testing.T) {
 		t.Fatalf("31 Aug + 6 months = %s, want 2027-02-28", got)
 	}
 }
+
+// kindsSent counts delivered messages of one kind.
+func kindsSent(tr *MemoryTransport, kind string) int {
+	n := 0
+	for _, m := range tr.Sent {
+		if m.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func days(n int) int64 { return int64(n) * 24 * int64(time.Hour/time.Millisecond) }
+
+func TestAftercareOffByDefaultSendsNothing(t *testing.T) {
+	ag, tr, now, _ := setupTestAgent(t, repairSettingsJSON)
+	handedOverJob(t, ag, "+919811111111", "LG AC repair")
+	*now += days(400)
+	if n, err := ag.Tick(context.Background()); err != nil || n != 0 {
+		t.Fatalf("aftercare off must send nothing, got %d, %v", n, err)
+	}
+	if kindsSent(tr, "warranty_reminder")+kindsSent(tr, "service_reminder") != 0 {
+		t.Fatal("no aftercare message may go out when the block is absent")
+	}
+}
+
+func TestAftercareEachReminderSentOnceAcrossRestart(t *testing.T) {
+	ag, tr, now, dir := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	handedOverJob(t, ag, "+919811111111", "LG AC repair") // 10 Dec 2026: warranty to 10 Mar 2027, service 10 Jun 2027
+
+	*now += days(80) // 9 days left: too early
+	if n, _ := ag.Tick(ctx); n != 0 {
+		t.Fatalf("too early, got %d reminders", n)
+	}
+	*now += days(4) // 5 days left: warranty reminder due
+	if n, err := ag.Tick(ctx); err != nil || n != 1 {
+		t.Fatalf("expected 1 warranty reminder, got %d, %v", n, err)
+	}
+	body := tr.Sent[len(tr.Sent)-1].Body
+	if !strings.Contains(body, "warranty") || !strings.Contains(body, "10 Mar 2027") || !strings.Contains(body, "LG") {
+		t.Fatalf("warranty words wrong: %q", body)
+	}
+
+	// Restart the process: a fresh store and agent must not send it again.
+	_ = ag.Store.Close()
+	st2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	tr2 := &MemoryTransport{}
+	ag2 := NewAgent(ag.Settings, st2, tr2, nil, func() int64 { return *now })
+	if n, _ := ag2.Tick(ctx); n != 0 || len(tr2.Sent) != 0 {
+		t.Fatalf("restart must not repeat the warranty reminder (%d, %d sent)", n, len(tr2.Sent))
+	}
+
+	// Later: the service reminder, once, and the warranty one still not repeated.
+	*now += days(91) // 3 Jun 2027: 7 days to the service date
+	if n, err := ag2.Tick(ctx); err != nil || n != 1 {
+		t.Fatalf("expected 1 service reminder, got %d, %v", n, err)
+	}
+	sb := tr2.Sent[len(tr2.Sent)-1]
+	if sb.Kind != "service_reminder" || !strings.Contains(sb.Body, "10 Jun 2027") || !strings.Contains(sb.Body, "book a visit") {
+		t.Fatalf("service words wrong: %+v", sb)
+	}
+	if n, _ := ag2.Tick(ctx); n != 0 {
+		t.Fatalf("service reminder must be sent once, got %d more", n)
+	}
+	if kindsSent(tr2, "warranty_reminder") != 0 || kindsSent(tr2, "service_reminder") != 1 {
+		t.Fatalf("unexpected sends: %+v", tr2.Sent)
+	}
+}
+
+func TestAftercareCrashAfterClaimStillSendsOnce(t *testing.T) {
+	ag, tr, now, dir := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	handedOverJob(t, ag, "+919811111111", "LG AC repair")
+	*now += days(84)
+	tr.FailNext = true // the transport dies after the claim was saved
+	if _, err := ag.Tick(ctx); err == nil {
+		t.Fatal("expected the simulated outage")
+	}
+	_ = ag.Store.Close()
+	st2, _ := OpenStore(dir)
+	defer st2.Close()
+	tr2 := &MemoryTransport{}
+	ag2 := NewAgent(ag.Settings, st2, tr2, nil, func() int64 { return *now })
+	_, _ = ag2.Tick(ctx)
+	_, _ = ag2.Tick(ctx)
+	if kindsSent(tr2, "warranty_reminder") != 1 {
+		t.Fatalf("expected exactly one recovered warranty reminder, got %+v", tr2.Sent)
+	}
+}
+
+func TestAftercareNoReminderAfterStopOrDispute(t *testing.T) {
+	ag, tr, now, _ := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	handedOverJob(t, ag, "+919811111111", "LG AC repair")
+	idB := handedOverJob(t, ag, "+919822222222", "Samsung fridge repair")
+	if _, err := ag.HandleInbound(ctx, InboundMessage{ID: "stop", From: "+919811111111", Text: "STOP"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ag.RaiseDispute(ctx, "+919822222222", idB, "wrong bill"); err != nil {
+		t.Fatal(err)
+	}
+	*now += days(84)
+	before := len(tr.Sent)
+	if n, _ := ag.Tick(ctx); n != 0 {
+		t.Fatalf("no reminder for STOP or disputed customers, got %d", n)
+	}
+	for _, m := range tr.Sent[before:] {
+		if m.Kind == "warranty_reminder" {
+			t.Fatalf("reminder leaked: %+v", m)
+		}
+	}
+}

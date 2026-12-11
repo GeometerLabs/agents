@@ -1013,6 +1013,73 @@ func (s *Store) ClaimEstimateReminder(jobID, version string, msg OutboundMessage
 	return claimed, err
 }
 
+// aftercareStatuses are the statuses after physical handover. "closed" is included on purpose:
+// a job paid in full at handover goes straight to closed, and it still carries a warranty.
+const aftercareStatuses = "('handed_over', 'closed')"
+
+// aftercareColumn maps a reminder kind to its date column and its sent-marker column. The names
+// come from this fixed switch only, never from user input, so they are safe to put into SQL.
+func aftercareColumn(kind string) (dateCol, sentCol string, ok bool) {
+	switch kind {
+	case reminderWarranty:
+		return "warranty_until", "warranty_reminder_sent_at_ms", true
+	case reminderService:
+		return "next_service_on", "service_reminder_sent_at_ms", true
+	}
+	return "", "", false
+}
+
+// JobsWithAftercareDate lists handed-over repair jobs that have a date for this reminder kind and
+// have not been reminded yet. The agent then decides which are close enough to the date.
+func (s *Store) JobsWithAftercareDate(kind string) ([]*JobCard, error) {
+	dateCol, sentCol, ok := aftercareColumn(kind)
+	if !ok {
+		return nil, fmt.Errorf("unknown aftercare reminder kind %q", kind)
+	}
+	rows, err := s.db.Query("SELECT " + jobSelectCols + " FROM jobs WHERE mode = 'repair' AND " + dateCol +
+		" <> '' AND " + sentCol + " = 0 AND status IN " + aftercareStatuses + " ORDER BY " + dateCol + ", id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*JobCard
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// ClaimAftercareReminder is the at-most-once gate, same pattern as ClaimEstimateReminder: flip the
+// sent marker from 0 and queue the message in ONE transaction. A second tick, a restart or a crash
+// in between finds the marker already set (or nothing queued) and never sends a duplicate. The
+// status is re-checked here so a dispute raised since the list was read blocks the reminder.
+func (s *Store) ClaimAftercareReminder(jobID, kind string, msg OutboundMessage, nowMs int64) (bool, error) {
+	_, sentCol, ok := aftercareColumn(kind)
+	if !ok {
+		return false, fmt.Errorf("unknown aftercare reminder kind %q", kind)
+	}
+	claimed := false
+	err := s.inTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec("UPDATE jobs SET "+sentCol+" = ? WHERE id = ? AND "+sentCol+" = 0 AND status IN "+aftercareStatuses, nowMs, jobID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		if err := queueOutboundTx(tx, msg); err != nil {
+			return err
+		}
+		claimed = true
+		return appendAuditTx(tx, nowMs, jobID, "system", kind+"_reminder", "queued", "max-one-aftercare-reminder-per-kind", map[string]any{"kind": kind})
+	})
+	return claimed, err
+}
+
 // SaveDiscount persists a discount deal on the job card.
 func (s *Store) SaveDiscount(jobID string, deal discounts.Deal, nowMs int64) error {
 	raw, _ := json.Marshal(deal)

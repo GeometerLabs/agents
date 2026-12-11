@@ -1,8 +1,13 @@
 package jobs
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"time"
 
+	"github.com/GeometerLabs/agents/go/internal/billvault"
+	"github.com/GeometerLabs/agents/go/internal/slots"
 	"github.com/GeometerLabs/agents/go/internal/zone"
 )
 
@@ -52,4 +57,93 @@ func (a *Agent) aftercareDatesAt(nowMs int64) AftercareDates {
 		out.NextServiceOn = formatDate(addMonths(today, ac.ServiceEveryMonths))
 	}
 	return out
+}
+
+// Kinds of aftercare reminder. Each job gets at most one of each, ever.
+const (
+	reminderWarranty = "warranty"
+	reminderService  = "service"
+)
+
+// displayDate turns a stored YYYY-MM-DD into "2 Jan 2006", the form customers read in a message.
+func displayDate(iso string) string {
+	t, err := time.Parse(dateLayout, iso)
+	if err != nil {
+		return iso
+	}
+	return t.Format("2 Jan 2006")
+}
+
+// itemLabel names the thing that was repaired in a short, readable way: the brand when we have
+// one, otherwise the customer's own first words (intake stores their whole first message).
+func itemLabel(j *JobCard) string {
+	label := strings.TrimSpace(j.BrandOrGarment)
+	if label == "" {
+		label = strings.TrimSpace(j.ItemDesc)
+	}
+	if r := []rune(label); len(r) > 40 {
+		label = string(r[:40]) + "…"
+	}
+	return label
+}
+
+// sendAftercareReminders queues and sends the warranty-ending and service-due reminders that have
+// become due. It returns how many were newly queued. Why each rule is here:
+//   - only when the shop still has the aftercare block on (turning it off stops everything);
+//   - never to a customer who sent STOP, and never for a disputed or cancelled job (a customer in
+//     a dispute is not nagged), checked again inside the claim so a dispute raised a moment ago wins;
+//   - at most one per job per kind: the claim flips a 0 marker to a time in the same SQLite
+//     transaction that queues the message, so a crash or restart can never send it twice;
+//   - date maths is done by billvault.CheckWarrantyStatus, the same function the public bill vault
+//     uses, so "ends in N days" means exactly the same thing in both places.
+func (a *Agent) sendAftercareReminders(ctx context.Context) (int, error) {
+	ac := a.Settings.Aftercare
+	if ac == nil || a.Settings.Mode != ModeRepair {
+		return 0, nil
+	}
+	today := formatDate(zone.LocalParts(a.Now(), a.Settings.Timezone).Date)
+	queued := 0
+	for _, kind := range []string{reminderWarranty, reminderService} {
+		jobs, err := a.Store.JobsWithAftercareDate(kind)
+		if err != nil {
+			return queued, err
+		}
+		for _, j := range jobs {
+			date := j.WarrantyUntil
+			if kind == reminderService {
+				date = j.NextServiceOn
+			}
+			// "active" means the date is today or later; a date already past is not reminded
+			// (telling someone their warranty "ends" on a day that is gone would be wrong).
+			status, daysLeft, err := billvault.CheckWarrantyStatus(today, date)
+			if err != nil || status != billvault.WarrantyActive || daysLeft > ac.RemindDaysBefore {
+				continue
+			}
+			if a.Store.IsOptedOut(j.CustomerPhone) {
+				continue
+			}
+			p := Pack(j.Language)
+			tpl, msgKind := p.WarrantyReminder, "warranty_reminder"
+			if kind == reminderService {
+				tpl, msgKind = p.ServiceReminder, "service_reminder"
+			}
+			msg := OutboundMessage{
+				IdempotencyKey: fmt.Sprintf("aftercare-%s:%s", kind, j.ID),
+				JobID:          j.ID,
+				Recipient:      j.CustomerPhone,
+				Kind:           msgKind,
+				Language:       j.Language,
+				Body:           slots.Fill(tpl, a.Settings.Name, itemLabel(j), j.ID, displayDate(date)),
+				CreatedAtMs:    a.Now(),
+			}
+			claimed, err := a.Store.ClaimAftercareReminder(j.ID, kind, msg, a.Now())
+			if err != nil {
+				return queued, err
+			}
+			if claimed {
+				queued++
+			}
+		}
+	}
+	return queued, nil
 }

@@ -247,7 +247,8 @@ func (a *Agent) FlushPendingOutbound(ctx context.Context) error {
 // Tick runs periodic maintenance:
 // 1. Flushes any queued outbound messages (crash recovery).
 // 2. Sends at most 1 reminder for unapproved estimates past ReminderAfterHours.
-// 3. NEVER auto-closes disputed jobs.
+// 3. Sends warranty and service reminders (at most one per job per kind, aftercare only).
+// 4. NEVER auto-closes disputed jobs.
 func (a *Agent) Tick(ctx context.Context) (sentReminders int, err error) {
 	if err := a.FlushPendingOutbound(ctx); err != nil {
 		return 0, err
@@ -294,6 +295,12 @@ func (a *Agent) Tick(ctx context.Context) (sentReminders int, err error) {
 			sentReminders++
 		}
 	}
+	// 3. Warranty-ending and service-due reminders (repair shops that turned aftercare on).
+	nAfter, err := a.sendAftercareReminders(ctx)
+	sentReminders += nAfter
+	if err != nil {
+		return sentReminders, err
+	}
 	if err := a.FlushPendingOutbound(ctx); err != nil {
 		return sentReminders, err
 	}
@@ -301,18 +308,18 @@ func (a *Agent) Tick(ctx context.Context) (sentReminders int, err error) {
 }
 
 var (
-	stopRe         = regexp.MustCompile(`(?i)^\s*(stop|unsubscribe|रुको|बंद करो|നിർത്തൂ|ನಿಲ್ಲಿಸಿ)\s*[!.]*$`)
-	statusQueryRe  = regexp.MustCompile(`(?i)\b(status|is it ready|ready\??|update|when ready|kab ready|kya hua|तैयार|रेडी|തയ്യാറായോ|റെഡി|ಸಿದ್ಧವಾಗಿದೆಯೇ|ರೆಡಿ)\b`)
-	paidClaimRe    = regexp.MustCompile(`(?i)\b(i paid|paid already|payment done|sent upi|upi done|paid ₹?\d+|भुगतान कर दिया|पैसे भेज दिए|പണം അടച്ചു|ಪಾವತಿ ಮಾಡಿದ್ದೇನೆ)\b`)
-	disputeRe      = regexp.MustCompile(`(?i)\b(dispute|overcharged|wrong bill|complaint|damaged|not working|issue with bill|विवाद|गलत बिल|പരാതി|ವಿವಾದ)\b`)
-	jobRefRe       = regexp.MustCompile(`(?i)\b(j-\d+)\b`)
-	approveBtnRe   = regexp.MustCompile(`^approve:(j-\d+):(est-v\d+):(\d+)$`)
-	declineBtnRe   = regexp.MustCompile(`^decline:(j-\d+):(est-v\d+)$`)
-	approveTextRe  = regexp.MustCompile(`(?i)^\s*(approve|yes|ok|confirm|मंज़ूर|അംഗീകരിക്കുക|ಅನುಮೋದಿಸಿ)\b`)
-	declineTextRe  = regexp.MustCompile(`(?i)^\s*(decline|no|reject|cancel estimate|अस्वीकार|നിരസിക്കുക|ನಿರಾಕರಿಸಿ)\b`)
-	estimateVerRe  = regexp.MustCompile(`(?i)\b(est-v\d+)\b`)
-	rupeeNumberRe  = regexp.MustCompile(`(?:₹|rs\.?\s*)?(\d{2,6})`)
-	staffCmdRe     = regexp.MustCompile(`(?i)^\s*(ready|trial-ready|delivered|handed-over|estimate|extra|paid|resolve)\s+(j-\d+)(.*)$`)
+	stopRe        = regexp.MustCompile(`(?i)^\s*(stop|unsubscribe|रुको|बंद करो|നിർത്തൂ|ನಿಲ್ಲಿಸಿ)\s*[!.]*$`)
+	statusQueryRe = regexp.MustCompile(`(?i)\b(status|is it ready|ready\??|update|when ready|kab ready|kya hua|तैयार|रेडी|തയ്യാറായോ|റെഡി|ಸಿದ್ಧವಾಗಿದೆಯೇ|ರೆಡಿ)\b`)
+	paidClaimRe   = regexp.MustCompile(`(?i)\b(i paid|paid already|payment done|sent upi|upi done|paid ₹?\d+|भुगतान कर दिया|पैसे भेज दिए|പണം അടച്ചു|ಪಾವತಿ ಮಾಡಿದ್ದೇನೆ)\b`)
+	disputeRe     = regexp.MustCompile(`(?i)\b(dispute|overcharged|wrong bill|complaint|damaged|not working|issue with bill|विवाद|गलत बिल|പരാതി|ವಿವಾದ)\b`)
+	jobRefRe      = regexp.MustCompile(`(?i)\b(j-\d+)\b`)
+	approveBtnRe  = regexp.MustCompile(`^approve:(j-\d+):(est-v\d+):(\d+)$`)
+	declineBtnRe  = regexp.MustCompile(`^decline:(j-\d+):(est-v\d+)$`)
+	approveTextRe = regexp.MustCompile(`(?i)^\s*(approve|yes|ok|confirm|मंज़ूर|അംഗീകരിക്കുക|ಅನುಮೋದಿಸಿ)\b`)
+	declineTextRe = regexp.MustCompile(`(?i)^\s*(decline|no|reject|cancel estimate|अस्वीकार|നിരസിക്കുക|ನಿರಾಕರಿಸಿ)\b`)
+	estimateVerRe = regexp.MustCompile(`(?i)\b(est-v\d+)\b`)
+	rupeeNumberRe = regexp.MustCompile(`(?:₹|rs\.?\s*)?(\d{2,6})`)
+	staffCmdRe    = regexp.MustCompile(`(?i)^\s*(ready|trial-ready|delivered|handed-over|estimate|extra|paid|resolve)\s+(j-\d+)(.*)$`)
 )
 
 // HandleInbound routes an inbound WhatsApp message deterministically.
