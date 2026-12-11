@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -146,4 +147,45 @@ func (a *Agent) sendAftercareReminders(ctx context.Context) (int, error) {
 		}
 	}
 	return queued, nil
+}
+
+// WarrantyAnswer answers a customer who wrote "warranty": it finds their latest handed-over repair
+// job and says whether the warranty is active or ended, using billvault.CheckWarrantyStatus (the
+// same check the public bill vault uses). ok is false when there is nothing to say (aftercare is
+// off, or the customer has no job with a warranty); the caller then lets the message flow on to
+// its normal handling, so asking about "warranty" never changes what happened before this feature.
+func (a *Agent) WarrantyAnswer(ctx context.Context, customerPhone, msgID string) (reply, jobID string, ok bool, err error) {
+	if a.Settings.Aftercare == nil || a.Settings.Mode != ModeRepair {
+		return "", "", false, nil
+	}
+	j, err := a.Store.LatestWarrantyJob(customerPhone)
+	if errors.Is(err, ErrJobNotFound) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	today := formatDate(zone.LocalParts(a.Now(), a.Settings.Timezone).Date)
+	status, _, err := billvault.CheckWarrantyStatus(today, j.WarrantyUntil)
+	if err != nil {
+		return "", "", false, err
+	}
+	p := Pack(j.Language)
+	tpl := p.WarrantyAnswerEnded
+	if status == billvault.WarrantyActive {
+		tpl = p.WarrantyAnswerActive
+	}
+	reply = slots.Fill(tpl, j.ID, displayDate(j.WarrantyUntil))
+	if err := a.queueAndSend(ctx, OutboundMessage{
+		IdempotencyKey: fmt.Sprintf("warranty-answer:%s:%s", j.ID, msgID),
+		JobID:          j.ID,
+		Recipient:      customerPhone,
+		Kind:           "warranty_reply",
+		Language:       j.Language,
+		Body:           reply,
+		CreatedAtMs:    a.Now(),
+	}); err != nil {
+		return "", "", false, err
+	}
+	return reply, j.ID, true, nil
 }

@@ -1053,6 +1053,18 @@ func (s *Store) JobsWithAftercareDate(kind string) ([]*JobCard, error) {
 	return out, rows.Err()
 }
 
+// LatestWarrantyJob returns the customer's most recent handed-over repair job that carries a
+// warranty date, or ErrJobNotFound. "Latest" is by handover time because that is when the
+// warranty started.
+func (s *Store) LatestWarrantyJob(phone string) (*JobCard, error) {
+	j, err := scanJob(s.db.QueryRow("SELECT "+jobSelectCols+" FROM jobs WHERE customer_phone = ? AND mode = 'repair' AND warranty_until <> '' AND status IN "+
+		aftercareStatuses+" ORDER BY handover_at_ms DESC, id DESC LIMIT 1", NormalizePhone(phone)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrJobNotFound
+	}
+	return j, err
+}
+
 // ClaimAftercareReminder is the at-most-once gate, same pattern as ClaimEstimateReminder: flip the
 // sent marker from 0 and queue the message in ONE transaction. A second tick, a restart or a crash
 // in between finds the marker already set (or nothing queued) and never sends a duplicate. The

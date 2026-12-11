@@ -310,16 +310,18 @@ func (a *Agent) Tick(ctx context.Context) (sentReminders int, err error) {
 var (
 	stopRe        = regexp.MustCompile(`(?i)^\s*(stop|unsubscribe|रुको|बंद करो|നിർത്തൂ|ನಿಲ್ಲಿಸಿ)\s*[!.]*$`)
 	statusQueryRe = regexp.MustCompile(`(?i)\b(status|is it ready|ready\??|update|when ready|kab ready|kya hua|तैयार|रेडी|തയ്യാറായോ|റെഡി|ಸಿದ್ಧವಾಗಿದೆಯೇ|ರೆಡಿ)\b`)
-	paidClaimRe   = regexp.MustCompile(`(?i)\b(i paid|paid already|payment done|sent upi|upi done|paid ₹?\d+|भुगतान कर दिया|पैसे भेज दिए|പണം അടച്ചു|ಪಾವತಿ ಮಾಡಿದ್ದೇನೆ)\b`)
-	disputeRe     = regexp.MustCompile(`(?i)\b(dispute|overcharged|wrong bill|complaint|damaged|not working|issue with bill|विवाद|गलत बिल|പരാതി|ವಿವಾದ)\b`)
-	jobRefRe      = regexp.MustCompile(`(?i)\b(j-\d+)\b`)
-	approveBtnRe  = regexp.MustCompile(`^approve:(j-\d+):(est-v\d+):(\d+)$`)
-	declineBtnRe  = regexp.MustCompile(`^decline:(j-\d+):(est-v\d+)$`)
-	approveTextRe = regexp.MustCompile(`(?i)^\s*(approve|yes|ok|confirm|मंज़ूर|അംഗീകരിക്കുക|ಅನುಮೋದಿಸಿ)\b`)
-	declineTextRe = regexp.MustCompile(`(?i)^\s*(decline|no|reject|cancel estimate|अस्वीकार|നിരസിക്കുക|ನಿರಾಕರಿಸಿ)\b`)
-	estimateVerRe = regexp.MustCompile(`(?i)\b(est-v\d+)\b`)
-	rupeeNumberRe = regexp.MustCompile(`(?:₹|rs\.?\s*)?(\d{2,6})`)
-	staffCmdRe    = regexp.MustCompile(`(?i)^\s*(ready|trial-ready|delivered|handed-over|estimate|extra|paid|resolve)\s+(j-\d+)(.*)$`)
+	// warrantyQueryRe has no \b on purpose: Go's \b only knows ASCII letters, so it would never match the Hindi, Malayalam and Kannada words.
+	warrantyQueryRe = regexp.MustCompile(`(?i)(warranty|वारंटी|गारंटी|വാറന്റി|വാറണ്ടി|ವಾರಂಟಿ)`)
+	paidClaimRe     = regexp.MustCompile(`(?i)\b(i paid|paid already|payment done|sent upi|upi done|paid ₹?\d+|भुगतान कर दिया|पैसे भेज दिए|പണം അടച്ചു|ಪಾವತಿ ಮಾಡಿದ್ದೇನೆ)\b`)
+	disputeRe       = regexp.MustCompile(`(?i)\b(dispute|overcharged|wrong bill|complaint|damaged|not working|issue with bill|विवाद|गलत बिल|പരാതി|ವಿವಾದ)\b`)
+	jobRefRe        = regexp.MustCompile(`(?i)\b(j-\d+)\b`)
+	approveBtnRe    = regexp.MustCompile(`^approve:(j-\d+):(est-v\d+):(\d+)$`)
+	declineBtnRe    = regexp.MustCompile(`^decline:(j-\d+):(est-v\d+)$`)
+	approveTextRe   = regexp.MustCompile(`(?i)^\s*(approve|yes|ok|confirm|मंज़ूर|അംഗീകരിക്കുക|ಅನುಮೋದಿಸಿ)\b`)
+	declineTextRe   = regexp.MustCompile(`(?i)^\s*(decline|no|reject|cancel estimate|अस्वीकार|നിരസിക്കുക|ನಿರಾಕರಿಸಿ)\b`)
+	estimateVerRe   = regexp.MustCompile(`(?i)\b(est-v\d+)\b`)
+	rupeeNumberRe   = regexp.MustCompile(`(?:₹|rs\.?\s*)?(\d{2,6})`)
+	staffCmdRe      = regexp.MustCompile(`(?i)^\s*(ready|trial-ready|delivered|handed-over|estimate|extra|paid|resolve)\s+(j-\d+)(.*)$`)
 )
 
 // HandleInbound routes an inbound WhatsApp message deterministically.
@@ -383,6 +385,17 @@ func (a *Agent) HandleInbound(ctx context.Context, msg InboundMessage) (InboundR
 			return InboundResult{}, err
 		}
 		return InboundResult{Action: "payment_claim_unverified", JobID: job.ID, Reply: reply}, nil
+	}
+
+	// 5b. Customer asks about their warranty -> answer from the saved warranty date (aftercare shops only).
+	if warrantyQueryRe.MatchString(text) {
+		reply, jid, ok, err := a.WarrantyAnswer(ctx, from, msg.ID)
+		if err != nil {
+			return InboundResult{}, err
+		}
+		if ok {
+			return InboundResult{Action: "warranty_reply", JobID: jid, Reply: reply}, nil
+		}
 	}
 
 	// 6. Customer asks "status" / "is it ready?" -> read saved state only!

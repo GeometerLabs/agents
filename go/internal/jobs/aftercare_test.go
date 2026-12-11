@@ -207,3 +207,47 @@ func TestAftercareNoReminderAfterStopOrDispute(t *testing.T) {
 		}
 	}
 }
+
+func TestAftercareWarrantyQuestionActiveThenEnded(t *testing.T) {
+	ag, tr, now, _ := setupTestAgent(t, aftercareSettingsJSON(aftercareOn))
+	ctx := context.Background()
+	handedOverJob(t, ag, "+919811111111", "LG AC repair") // warranty to 10 Mar 2027
+
+	ask := func(id, text string) InboundResult {
+		r, err := ag.HandleInbound(ctx, InboundMessage{ID: id, From: "+919811111111", Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := ask("w1", "What about my warranty?")
+	if r.Action != "warranty_reply" || !strings.Contains(r.Reply, "active until 10 Mar 2027") {
+		t.Fatalf("expected active answer, got %+v", r)
+	}
+	*now += days(120)
+	r = ask("w2", "warranty")
+	if r.Action != "warranty_reply" || !strings.Contains(r.Reply, "ended on 10 Mar 2027") {
+		t.Fatalf("expected ended answer, got %+v", r)
+	}
+	if kindsSent(tr, "warranty_reply") != 2 {
+		t.Fatalf("both answers must be sent, got %+v", tr.Sent)
+	}
+	// Other languages are recognised too.
+	if r := ask("w3", "वारंटी"); r.Action != "warranty_reply" {
+		t.Fatalf("hindi word not recognised: %+v", r)
+	}
+	// A customer with no warranty on file gets the old behaviour (a normal intake), not a new reply type.
+	r2, _ := ag.HandleInbound(ctx, InboundMessage{ID: "x", From: "+919833333333", Text: "warranty"})
+	if r2.Action != "intake_created" {
+		t.Fatalf("no warranty on file must fall through to intake, got %+v", r2)
+	}
+}
+
+func TestAftercareWarrantyQuestionOffByDefault(t *testing.T) {
+	ag, _, _, _ := setupTestAgent(t, repairSettingsJSON)
+	handedOverJob(t, ag, "+919811111111", "LG AC repair")
+	r, _ := ag.HandleInbound(context.Background(), InboundMessage{ID: "w", From: "+919811111111", Text: "warranty"})
+	if r.Action == "warranty_reply" {
+		t.Fatalf("warranty answers must be off by default, got %+v", r)
+	}
+}
