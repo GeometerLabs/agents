@@ -49,3 +49,7 @@ Key database-level protections:
 ## 4. Guard boundary for refunds
 
 `scripts/guard-spec.ts` reads `settings.refund.limitInr` and emits a Schema 1 Guard limits spec where `refund-needs-owner` holds any refund strictly above `limitInr * 100` paise, `refund-at-most-paid-bound` caps refunds, and `refund-once` enforces at-most-once refund execution. In `hand-check.ts` Situation 10, a local HTTP stand-in Guard evaluates that exact spec against `go/bin/jobs` over HTTP (`GUARD_URL`).
+
+## 5. Warranty and service reminders (`aftercare.go`)
+
+The free public bill vault asks a customer to photograph a bill so it can remind them about a warranty. A repair shop does not need the photo: it already has the customer's WhatsApp number and knows the day it handed the item back. So at handover the job card writes two dates (`warranty_until`, `next_service_on`) in the shop's own time zone, and the existing tick sends one reminder before each. It reuses `billvault.CheckWarrantyStatus` for the "is this date still ahead of today" question instead of copying it, so the vault and the job card can never disagree. It copies the estimate reminder's safety pattern: the "sent" marker and the queued message are written in one SQLite transaction, so a crash or restart cannot send twice. The columns are added by `ALTER TABLE` at open, which is safe on a database from an older build. Nothing is stored or sent unless the shop adds the `aftercare` block, and the public bill vault is unchanged.

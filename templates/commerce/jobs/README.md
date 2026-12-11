@@ -64,6 +64,24 @@ node --test templates/commerce/jobs/test/
 
 ---
 
+## Warranty and service reminders
+
+Repair shops can promise a repair warranty and a regular service, and the job card keeps the promise for them. It is off until you add one block to `settings.json`:
+
+```json
+"aftercare": { "warrantyDays": 90, "serviceEveryMonths": 6, "remindDaysBefore": 7 }
+```
+
+`0` or leaving a line out turns that part off; `remindDaysBefore` is 7 if you leave it out. Alteration shops cannot use it.
+
+Example: Ravi hands over Mrs Nair's LG AC on 10 December. The job card saves "warranty until 10 March" and "service due 10 June". On 3 March she gets one message, "the repair warranty on your LG AC (job j-14) ends on 10 Mar 2027. If there is any problem, please reply before then." On 3 June she gets one more, "your LG AC is due for service on 10 Jun 2027. Reply to this message to book a visit." If she writes "warranty" at any time, she is told it is active until 10 March, or that it ended on that day.
+
+- Each customer gets at most one message of each kind per job, even if the shop restarts.
+- Nobody who sent STOP is messaged, and nobody with a disputed or cancelled job.
+- The date check is the same one the free public bill vault uses (`internal/billvault`), so the two never disagree.
+
+---
+
 ## Limits held outside the AI
 
 | Rule | Rule ID | What it guarantees |
@@ -78,6 +96,7 @@ node --test templates/commerce/jobs/test/
 | Refund cap & Guard approval | `refund-cap-and-limit` | Refunds never exceed remaining verified paid amount; refunds above `refund.limitInr` are held for Guard/owner exact approval code |
 | Disputed jobs stay open | `disputed-jobs-stay-open` | Customer dispute pauses reminders and cannot auto-close on ticks/timers; only the owner can resolve it |
 | Bounded follow-up & opt-out | `max-one-estimate-reminder`, `opt-out` | Unapproved estimates get at most 1 reminder; `STOP` halts all future customer messages immediately |
+| Aftercare reminders once, never after STOP | `max-one-aftercare-reminder-per-kind`, `opt-out` | One warranty-ending and one service-due reminder per job, claimed in the same SQLite transaction that queues the message; never to a customer who sent `STOP` or on a disputed or cancelled job |
 | Crash-safe at-most-once notice | `outbound-idempotency` | Ready status + queued outbound message commit in one SQLite transaction; restart recovery sends the notice at most once |
 | Append-only audit log | `audit-append-only` | SQLite triggers refuse `UPDATE` and `DELETE` on `audit_log` |
 

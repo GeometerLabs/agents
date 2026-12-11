@@ -270,5 +270,141 @@
         }
       }
     ]
+  },
+  {
+    "name": "jobs_warranty_reminder",
+    "language": "en",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Reminder from {{1}}: the repair warranty on your {{2}} (job {{3}}) ends on {{4}}. If there is any problem, please reply before then.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG AC", "j-14", "10 Mar 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_warranty_reminder",
+    "language": "hi",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}} की ओर से याद दिलाना: आपके {{2}} (जॉब {{3}}) की रिपेयर वारंटी {{4}} को खत्म हो रही है। कोई समस्या हो तो कृपया तब तक जवाब दें।",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG एसी", "j-14", "10 Mar 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_warranty_reminder",
+    "language": "ml",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}}-ൽ നിന്നുള്ള ഓർമ്മപ്പെടുത്തൽ: നിങ്ങളുടെ {{2}} (ജോബ് {{3}}) റിപ്പയർ വാറന്റി {{4}}-ന് അവസാനിക്കും. എന്തെങ്കിലും പ്രശ്നമുണ്ടെങ്കിൽ അതിനുമുമ്പ് മറുപടി അയക്കൂ.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG എസി", "j-14", "10 Mar 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_warranty_reminder",
+    "language": "kn",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}} ಕಡೆಯಿಂದ ನೆನಪಿಸುವಿಕೆ: ನಿಮ್ಮ {{2}} (ಜಾಬ್ {{3}}) ರಿಪೇರಿ ವಾರಂಟಿ {{4}} ರಂದು ಮುಗಿಯುತ್ತದೆ. ಏನಾದರೂ ಸಮಸ್ಯೆ ಇದ್ದರೆ ಅದಕ್ಕಿಂತ ಮೊದಲು ಉತ್ತರಿಸಿ.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG ಎಸಿ", "j-14", "10 Mar 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_service_reminder",
+    "language": "en",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Reminder from {{1}}: your {{2}} (job {{3}}) is due for service on {{4}}. Reply to this message to book a visit.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG AC", "j-14", "10 Jun 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_service_reminder",
+    "language": "hi",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}} की ओर से याद दिलाना: आपके {{2}} (जॉब {{3}}) की सर्विस {{4}} को देय है। विज़िट बुक करने के लिए इस संदेश का जवाब दें।",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG एसी", "j-14", "10 Jun 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_service_reminder",
+    "language": "ml",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}}-ൽ നിന്നുള്ള ഓർമ്മപ്പെടുത്തൽ: നിങ്ങളുടെ {{2}} (ജോബ് {{3}}) സർവീസ് {{4}}-ന് ആണ്. സന്ദർശനം ബുക്ക് ചെയ്യാൻ ഈ സന്ദേശത്തിന് മറുപടി അയക്കൂ.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG എസി", "j-14", "10 Jun 2027"]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "jobs_service_reminder",
+    "language": "kn",
+    "category": "UTILITY",
+    "parameter_format": "positional",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "{{1}} ಕಡೆಯಿಂದ ನೆನಪಿಸುವಿಕೆ: ನಿಮ್ಮ {{2}} (ಜಾಬ್ {{3}}) ಸರ್ವೀಸ್ {{4}} ರಂದು ಬಾಕಿ ಇದೆ. ಭೇಟಿ ಬುಕ್ ಮಾಡಲು ಈ ಸಂದೇಶಕ್ಕೆ ಉತ್ತರಿಸಿ.",
+        "example": {
+          "body_text": [
+            ["CoolCare AC & Appliance Repair", "LG ಎಸಿ", "j-14", "10 Jun 2027"]
+          ]
+        }
+      }
+    ]
   }
 ]

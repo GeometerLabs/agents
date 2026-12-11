@@ -64,6 +64,8 @@ export interface JobsSettings {
   staff: StaffMember[];
   payment: PaymentSettings & { maxLinkInr?: number };
   refund: { limitInr: number };
+  /** Optional warranty and service reminders (repair mode only). Absent or all zeros = off. Mirrors AftercareSettings in go/internal/jobs/settings.go. */
+  aftercare?: { warrantyDays: number; serviceEveryMonths: number; remindDaysBefore: number };
 }
 
 const E164_RE = /^\+[1-9]\d{7,14}$/;
@@ -227,6 +229,32 @@ export function validateSettings(raw: unknown): { ok: true; settings: JobsSettin
     refund = { limitInr: raw.refund.limitInr };
   }
 
+  // Optional aftercare block: same limits and plain reasons as readAftercare in settings_check.go.
+  let aftercare: JobsSettings["aftercare"];
+  if (raw.aftercare !== undefined && raw.aftercare !== null) {
+    if (!isObj(raw.aftercare)) {
+      errors.push(`"aftercare" must be an object such as {"warrantyDays": 90, "serviceEveryMonths": 6, "remindDaysBefore": 7}.`);
+    } else if (mode !== "repair") {
+      errors.push(`"aftercare" is only for "repair" mode. Alteration shops have no warranty or service reminders.`);
+    } else {
+      const field = (key: string, max: number, unit: string): number => {
+        const v = (raw.aftercare as Record<string, unknown>)[key];
+        if (v === undefined) return 0;
+        if (!isWhole(v) || v < 0 || v > max) {
+          errors.push(`"aftercare.${key}" must be a whole number of ${unit} between 0 (off) and ${max}.`);
+          return 0;
+        }
+        return v;
+      };
+      const warrantyDays = field("warrantyDays", 3650, "days");
+      const serviceEveryMonths = field("serviceEveryMonths", 120, "months");
+      const remind = field("remindDaysBefore", 60, "days");
+      if (warrantyDays > 0 || serviceEveryMonths > 0) {
+        aftercare = { warrantyDays, serviceEveryMonths, remindDaysBefore: remind > 0 ? remind : 7 };
+      }
+    }
+  }
+
   if (errors.length > 0 || !payment) return { ok: false, errors };
   return {
     ok: true,
@@ -244,6 +272,7 @@ export function validateSettings(raw: unknown): { ok: true; settings: JobsSettin
       staff,
       payment,
       refund,
+      ...(aftercare ? { aftercare } : {}),
     },
   };
 }

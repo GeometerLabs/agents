@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -249,5 +250,17 @@ func TestAftercareWarrantyQuestionOffByDefault(t *testing.T) {
 	r, _ := ag.HandleInbound(context.Background(), InboundMessage{ID: "w", From: "+919811111111", Text: "warranty"})
 	if r.Action == "warranty_reply" {
 		t.Fatalf("warranty answers must be off by default, got %+v", r)
+	}
+}
+
+// The shipped example must stay valid for the Go runtime, with the aftercare block on.
+func TestAftercareExampleSettingsParse(t *testing.T) {
+	raw, err := os.ReadFile("../../../templates/commerce/jobs/settings/coolcare-ac-repair.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, errs := ParseSettings(raw)
+	if len(errs) > 0 || cfg.Aftercare == nil || cfg.Aftercare.WarrantyDays != 90 {
+		t.Fatalf("example settings: %v %+v", errs, cfg)
 	}
 }

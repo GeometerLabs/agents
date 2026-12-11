@@ -112,5 +112,10 @@
   },
   "refund": {
     "limitInr": 200
+  },
+  "aftercare": {
+    "warrantyDays": 90,
+    "serviceEveryMonths": 6,
+    "remindDaysBefore": 7
   }
 }
