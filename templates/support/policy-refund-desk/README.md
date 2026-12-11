@@ -30,7 +30,7 @@ cd agents/go && go build -o bin/refund-desk ./cmd/refund-desk
 bin/refund-desk replay \
   --settings ../templates/support/policy-refund-desk/settings/acme-saas.example.json \
   --payouts ../templates/support/policy-refund-desk/examples/past-payouts.example.csv \
-  --csv replay.csv
+  --csv replay.csv --html replay.html
 ```
 
 On the example file it prints:
@@ -47,7 +47,7 @@ Your rules would have stopped or held 6 of them, 10,197 INR.
   Would close on its own                                           3   2,998 INR
 ```
 
-The CSV needs these columns: `ticket_id`, `order_id`, `action` (`refund` or `credit`), `amount`, `reason`, `order_paid`, `purchased_on`, `ticket_on`. The columns `currency`, `paid_on` and `plan_tier` are optional. Amounts are in whole currency units with up to two decimals. Dates are `YYYY-MM-DD`. A bad file prints every line error at once. `--csv` writes one line per payout with its finding, and `--json` prints the whole report.
+The CSV needs these columns: `ticket_id`, `order_id`, `action` (`refund` or `credit`), `amount`, `reason`, `order_paid`, `purchased_on`, `ticket_on`. The columns `currency`, `paid_on` and `plan_tier` are optional. Amounts are in whole currency units with up to two decimals. Dates are `YYYY-MM-DD`. A bad file prints every line error at once. `--csv` writes one line per payout with its finding, `--html` writes a printable page to leave with the client, and `--json` prints the whole report.
 
 The replay uses the same rule code as the live desk (`evaluateInternal`), so a finding in the replay is the verdict the desk would give. The numbers are only as good as the export: a payout missing from the file cannot be counted.
 

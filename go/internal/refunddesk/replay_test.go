@@ -80,6 +80,12 @@ func TestReplaySampleFindings(t *testing.T) {
 			t.Errorf("text missing %q:\n%s", s, text)
 		}
 	}
+	page := ReplayHTML(rep)
+	for _, s := range []string{"<title>Refund replay · Acme SaaS</title>", "<b>10,197 INR</b>6 of them", "<tr class=\"leak\"><td>6 Nov 2026</td><td>T-101</td>"} {
+		if !strings.Contains(page, s) {
+			t.Errorf("HTML missing %q", s)
+		}
+	}
 	out := ReplayCSV(rep)
 	if !strings.Contains(out, "3,T-101,O-501,refund,999,INR,2026-11-06,paid_twice,") {
 		t.Errorf("CSV missing the paid-twice line:\n%s", out)

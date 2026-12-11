@@ -6,7 +6,7 @@
 //	refund-desk --client <folder> [--listen 127.0.0.1:8790] [--billing-url http://127.0.0.1:4010]
 //	refund-desk health <url>
 //	refund-desk hand-check [--settings <file>] [--json]
-//	refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]
+//	refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--html <out.html>] [--json]
 package main
 
 import (
@@ -66,7 +66,7 @@ func printUsage() {
   refund-desk --client <folder> [--listen 127.0.0.1:8790] [--billing-url <url>]
   refund-desk health <url>
   refund-desk hand-check [--settings <file>] [--json]
-  refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]
+  refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--html <out.html>] [--json]
       Read-only: runs last month's refunds and credits through your rules and
       counts what they would have stopped or held. Moves no money.
 
@@ -144,13 +144,13 @@ func runHandCheckCLI(args []string) int {
 // bad settings or CSV file (with every line error listed) and 0 otherwise:
 // findings are the report, not a failure.
 func runReplayCLI(args []string) int {
-	var settingsPath, payoutsPath, csvOut string
+	var settingsPath, payoutsPath, csvOut, htmlOut string
 	var asJSON bool
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--json":
 			asJSON = true
-		case "--settings", "--payouts", "--csv":
+		case "--settings", "--payouts", "--csv", "--html":
 			if i+1 >= len(args) {
 				fmt.Fprintf(os.Stderr, "%s requires a file path\n", args[i])
 				return 2
@@ -160,6 +160,8 @@ func runReplayCLI(args []string) int {
 				settingsPath = args[i+1]
 			case "--payouts":
 				payoutsPath = args[i+1]
+			case "--html":
+				htmlOut = args[i+1]
 			default:
 				csvOut = args[i+1]
 			}
@@ -170,7 +172,7 @@ func runReplayCLI(args []string) int {
 		}
 	}
 	if settingsPath == "" || payoutsPath == "" {
-		fmt.Fprintln(os.Stderr, "Usage: refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--json]")
+		fmt.Fprintln(os.Stderr, "Usage: refund-desk replay --settings <file> --payouts <past.csv> [--csv <out.csv>] [--html <out.html>] [--json]")
 		return 2
 	}
 	settings, err := refunddesk.LoadSettingsFile(settingsPath)
@@ -207,11 +209,20 @@ func runReplayCLI(args []string) int {
 			return 1
 		}
 	}
+	if htmlOut != "" {
+		if err := os.WriteFile(htmlOut, []byte(refunddesk.ReplayHTML(report)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			return 1
+		}
+	}
 	if asJSON {
 		raw, _ := json.MarshalIndent(report, "", "  ")
 		fmt.Println(string(raw))
 	} else {
 		fmt.Print(refunddesk.ReplayText(report))
+		if htmlOut != "" {
+			fmt.Printf("Printable report: %s\n", htmlOut)
+		}
 		if csvOut != "" {
 			fmt.Printf("One line per payout: %s\n", csvOut)
 		}

@@ -21,6 +21,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"sort"
 	"strconv"
@@ -493,5 +494,73 @@ func ReplayCSV(rep ReplayReport) string {
 		})
 	}
 	w.Flush()
+	return b.String()
+}
+
+// ReplayHTML is the same report as a self-contained, printable page (no
+// scripts, fonts or outside styles), in the dossier's look, for a builder to
+// leave with the client after the first meeting. Leak rows are tinted so the
+// support lead sees them first.
+func ReplayHTML(rep ReplayReport) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
+	b.WriteString("<title>Refund replay · " + esc(rep.CompanyName) + "</title>\n")
+	b.WriteString(`<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#111827;line-height:1.45}
+h1{margin:0 0 6px;font-size:1.5rem}
+h2{margin:26px 0 8px;font-size:1.05rem;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+.meta{color:#4b5563;font-size:.9rem}
+.big{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}
+.big div{flex:1 1 220px;padding:14px 16px;border:1px solid #e5e7eb;border-radius:8px}
+.big b{display:block;font-size:1.6rem}
+.big .leak{background:#fef2f2;border-color:#fecaca}
+.big .leak b{color:#991b1b}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top}
+td.n{text-align:right;white-space:nowrap}
+tr.leak td{background:#fef2f2}
+.note{margin-top:24px;padding:10px 12px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;font-size:.85rem}
+@media print{body{margin:0}}
+</style>`)
+	b.WriteString("\n</head>\n<body>\n")
+	b.WriteString("<h1>Last month's refunds, checked against your rules</h1>\n")
+	b.WriteString("<div class=\"meta\">" + esc(rep.CompanyName) + " · read-only replay · nothing was changed and no money moved</div>\n")
+
+	b.WriteString("<div class=\"big\">")
+	b.WriteString(fmt.Sprintf("<div><b>%d</b>refunds and credits, %s paid out</div>", rep.Total, esc(formatMoney(rep.PaidMinor))))
+	b.WriteString(fmt.Sprintf("<div class=\"leak\"><b>%s</b>%d of them your rules would have stopped or held</div>", esc(formatMoney(rep.LeakMinor)), rep.LeakCount))
+	b.WriteString("</div>\n")
+
+	leak := map[string]bool{}
+	for _, k := range replayLeakFindings {
+		leak[k] = true
+	}
+	b.WriteString("<h2>What the rules found</h2>\n<table><tbody>")
+	for _, f := range rep.Findings {
+		cls, money := "", ""
+		if leak[f.Finding] && f.Count > 0 {
+			cls = " class=\"leak\""
+		}
+		if f.Count > 0 {
+			money = formatMoney(f.Minor)
+		}
+		b.WriteString(fmt.Sprintf("<tr%s><td>%s</td><td class=\"n\">%d</td><td class=\"n\">%s</td></tr>", cls, esc(f.Label), f.Count, esc(money)))
+	}
+	b.WriteString("</tbody></table>\n")
+
+	b.WriteString("<h2>Each payout</h2>\n<table><thead><tr><th>Paid on</th><th>Ticket</th><th>Order</th><th>Type</th><th class=\"n\">Amount</th><th>Finding</th></tr></thead><tbody>")
+	for _, it := range rep.Items {
+		cls := ""
+		if leak[it.Finding] {
+			cls = " class=\"leak\""
+		}
+		b.WriteString(fmt.Sprintf("<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class=\"n\">%s %s</td><td>%s</td></tr>",
+			cls, time.UnixMilli(it.PaidMs).UTC().Format("2 Jan 2006"), esc(it.TicketID), esc(it.OrderID), esc(it.Action),
+			esc(FormatMinor(it.AmountMinor)), esc(it.Currency), esc(replayFindingLabels[it.Finding])))
+	}
+	b.WriteString("</tbody></table>\n")
+	b.WriteString("<p class=\"note\">Each payout was checked with the same rule code the refund desk runs live, using the policy in force on the ticket date. The numbers are only as complete as the export: a payout missing from the file is not counted.</p>\n")
+	b.WriteString("</body>\n</html>\n")
 	return b.String()
 }
