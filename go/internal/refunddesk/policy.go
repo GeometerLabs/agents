@@ -340,15 +340,15 @@ func scanPolicyRow(r rowScanner) (Policy, error) {
 
 // SettingsFile describes a client's refund-desk settings JSON file.
 type SettingsFile struct {
-	CompanyName        string   `json:"companyName"`
-	Tenant             string   `json:"tenant"`
-	Currency           string   `json:"currency"`
-	LiveMoneyMovement  bool     `json:"liveMoneyMovement"`
-	ApprovalTTLSeconds int64    `json:"approvalTtlSeconds"`
-	AllowedReviewers   []string `json:"allowedReviewers"`
-	DailyRefundCapMinor int64   `json:"dailyRefundCapMinor"`
-	DailyRefundCountCap int     `json:"dailyRefundCountCap"`
-	Policies           []Policy `json:"policies"`
+	CompanyName         string   `json:"companyName"`
+	Tenant              string   `json:"tenant"`
+	Currency            string   `json:"currency"`
+	LiveMoneyMovement   bool     `json:"liveMoneyMovement"`
+	ApprovalTTLSeconds  int64    `json:"approvalTtlSeconds"`
+	AllowedReviewers    []string `json:"allowedReviewers"`
+	DailyRefundCapMinor int64    `json:"dailyRefundCapMinor"`
+	DailyRefundCountCap int      `json:"dailyRefundCountCap"`
+	Policies            []Policy `json:"policies"`
 }
 
 // LoadSettingsFile reads a settings JSON file and loads any referenced markdown
