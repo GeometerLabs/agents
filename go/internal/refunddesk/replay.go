@@ -524,7 +524,7 @@ tr.leak td{background:#fef2f2}
 @media print{body{margin:0}}
 </style>`)
 	b.WriteString("\n</head>\n<body>\n")
-	b.WriteString("<h1>Last month's refunds, checked against your rules</h1>\n")
+	b.WriteString("<h1>Past refunds and credits, checked against your rules</h1>\n")
 	b.WriteString("<div class=\"meta\">" + esc(rep.CompanyName) + " · read-only replay · nothing was changed and no money moved</div>\n")
 
 	b.WriteString("<div class=\"big\">")
