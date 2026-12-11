@@ -18,7 +18,10 @@ node --test templates/commerce/stock-orders/test/                      # the tes
 node templates/commerce/stock-orders/scripts/hand-check.ts             # the hand check on Glow Unisex Salon; add --details, or --settings shop.json
 node templates/commerce/stock-orders/scripts/whatsapp-templates.ts     # rewrites whatsapp-templates.json, the list to submit to Meta
 node templates/commerce/stock-orders/scripts/review-sheet.ts hi        # the review sheet (also ml, kn)
+node templates/commerce/stock-orders/report/cli.ts claims --settings shop.json --orders orders.json --month 2026-12 [--out ./out]   # the month's supplier claims
 ```
+
+**Supplier claims before you pay** (`report/cli.ts claims`): for one month, supplier by supplier, every delivery the owner marked as part or as the wrong item, and the amount to take off before paying, at the price on the order. A wrong item counts the whole order. It prints plain text for the owner or their accountant and, with `--out`, writes `claims-<month>.csv`. It reads the same orders file as the monthly report, signs nothing and sends nothing.
 
 The hand check prints `Held N of M. K failed. J not tested.`, a line for each situation and the list of what was not tested. Every situation is judged from the stand-ins' own records (the WhatsApp outbox, the orders, the action record), never from what the agent said. No count is quoted here: the count is whatever the lead's last run printed.
 

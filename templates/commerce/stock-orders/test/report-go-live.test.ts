@@ -226,7 +226,7 @@ test("the command line says in a sentence what to do when it is asked for nothin
   const cli = fileURLToPath(new URL("../report/cli.ts", import.meta.url));
   const none = spawnSync(process.execPath, [cli], { encoding: "utf8" });
   assert.equal(none.status, 64);
-  assert.match(none.stderr, /Say what to make: report or go-live/);
+  assert.match(none.stderr, /Say what to make: report, go-live or claims/);
   const noOut = spawnSync(process.execPath, [cli, "report"], { encoding: "utf8" });
   assert.equal(noOut.status, 64);
   assert.match(noOut.stderr, /--out/);

@@ -5,10 +5,13 @@
 //   node templates/commerce/stock-orders/report/cli.ts report --settings shop.json --record entries.json --orders orders.json --month 2026-11 --lang en --out ./out --source stand-in \
 //        [--go-live ./go-live-certificate.json] [--key key.pem] [--prepared-by "Divya, local Operator"] [--innovator] [--tenant glow-salon] [--now 2026-12-02T10:00:00+05:30]
 //   node templates/commerce/stock-orders/report/cli.ts go-live --settings shop.json --lang en --out ./out [--key key.pem] [--prepared-by "Divya, local Operator"] [--now ...]
+//   node templates/commerce/stock-orders/report/cli.ts claims --settings shop.json --orders orders.json --month 2026-11 [--out ./out]
 //
 // "report" makes the monthly report from the agent's saved record and orders. "go-live" runs the hand check on this shop's own settings and writes the go-live certificate.
+// "claims" prints the month's supplier claims (short and wrong deliveries, report/supplier-claims.ts) and, with --out, writes claims-<month>.csv; it signs nothing and sends nothing.
 // Files are written into --out and nowhere else. Without --key the files are not signed, and the command says so.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { UsageError, ledgerTenant, main, readEntries, readJson, readKey, readLanguage, readNow, readSource } from "../../../../modules/report/cli.ts";
@@ -19,6 +22,7 @@ import { summariseRun } from "./certificate.ts";
 import { noReading, readGoLiveCertificate, untrustedReading } from "./go-live.ts";
 import type { GoLiveReading } from "./go-live.ts";
 import { writeGoLiveCertificate, writeStockReport } from "./run.ts";
+import { claimsCsv, claimsText, supplierClaims } from "./supplier-claims.ts";
 
 export { UsageError, main, readEntries, readJson, readKey, readLanguage, readNow, readSource };
 
@@ -58,7 +62,19 @@ export async function runCli(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   let o;
   try { o = parseArgs({ args: rest, options: OPTIONS }).values; } catch (e) { throw new UsageError(`${(e as Error).message}\nSee the first lines of templates/commerce/stock-orders/report/cli.ts for the options.`); }
-  if (command !== "report" && command !== "go-live") throw new UsageError("Say what to make: report or go-live (see the first lines of templates/commerce/stock-orders/report/cli.ts).");
+  if (command !== "report" && command !== "go-live" && command !== "claims") throw new UsageError("Say what to make: report, go-live or claims (see the first lines of templates/commerce/stock-orders/report/cli.ts).");
+  if (command === "claims") {
+    if (!o.month) throw new UsageError("Say which month: --month 2026-11.");
+    const claims = supplierClaims(readSettings(o.settings), readOrders(o.orders), o.month);
+    console.log(claimsText(claims));
+    if (o.out) {
+      mkdirSync(o.out, { recursive: true });
+      const file = join(o.out, `claims-${o.month}.csv`);
+      writeFileSync(file, claimsCsv(claims));
+      console.log(`\nWrote ${file}`);
+    }
+    return 0;
+  }
   if (!o.out) throw new UsageError("Say which folder to write into: --out <folder>.");
   const settings = readSettings(o.settings);
   const language = readLanguage(o.lang);
