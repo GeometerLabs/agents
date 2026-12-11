@@ -29,6 +29,8 @@ export type CreditTemplateId =
   | "owner_credit_upi_part" | "owner_credit_link_failed" | "owner_credit_discount_note" | "owner_credit_refund_request" | "owner_credit_overpayment"
   | "owner_credit_opted_out" | "owner_credit_wants_to_talk" | "owner_credit_request_stale" | "owner_credit_upi_refund_owed" | "owner_credit_upi_refund_reminder"
   | "owner_credit_upi_refund_marked"
+  // 11 Dec 2026 (E4): an entry that would take an account above its credit limit waits for the owner's "Add anyway"; the tap when nothing waits
+  | "owner_credit_over_limit" | "owner_credit_hold_gone"
   // 25 Nov 2026 (modules/record/case-asked.ts): an account named from a number that holds none: the asker's line (nothing of the account), the same when the owner could not be
   // told, and the owner's notice
   | "credit_case_other_number" | "credit_case_other_number_untold" | "owner_credit_case_other_number";
@@ -94,6 +96,8 @@ const en: Set = {
   owner_credit_nothing_owed: (f) => `${name(f)} owes nothing in the book.`,
   owner_credit_unknown_person: (f) => `${name(f)} is not in the book. To add them, write their name, "owes" and the amount.`,
   owner_credit_too_much: (f) => `Not written: one account may show at most ${inr(f, "feeInr")}, and ${name(f)}'s would show more.`,
+  owner_credit_over_limit: (f) => `Not written yet: ${name(f)}'s account would show ${inr(f, "balanceInr")}, above their credit limit of ${inr(f, "feeInr")}. Tap "Add anyway" to write it, or do nothing to leave it out.`,
+  owner_credit_hold_gone: (f) => `Nothing is waiting to be written for ${name(f)}.`,
   owner_credit_list: (f) => `Who owes what: ${need(f, "roster")}`,
   owner_credit_list_empty: () => "Nobody owes anything in the book.",
   owner_credit_number_owner: (f) => `That is your own number. Send ${name(f)}'s WhatsApp number.`,
@@ -158,6 +162,8 @@ const hi: Set = {
   owner_credit_nothing_owed: (f) => `खाते में ${name(f)} पर कुछ बाकी नहीं है।`,
   owner_credit_unknown_person: (f) => `${name(f)} खाते में नहीं हैं। जोड़ने के लिए उनका नाम, "owes" और रकम लिखें।`,
   owner_credit_too_much: (f) => `दर्ज नहीं हुआ: एक खाते में ज़्यादा से ज़्यादा ${inr(f, "feeInr")} हो सकते हैं, और ${name(f)} का खाता इससे ज़्यादा हो जाता।`,
+  owner_credit_over_limit: (f) => `अभी दर्ज नहीं हुआ: ${name(f)} के खाते में ${inr(f, "balanceInr")} हो जाते, जो उनकी उधार सीमा ${inr(f, "feeInr")} से ज़्यादा है। दर्ज करने के लिए "फिर भी जोड़ें" दबाएँ, नहीं तो कुछ न करें।`,
+  owner_credit_hold_gone: (f) => `${name(f)} के लिए कुछ भी दर्ज होने के लिए रुका नहीं है।`,
   owner_credit_list: (f) => `किस पर कितना बाकी: ${need(f, "roster")}`,
   owner_credit_list_empty: () => "खाते में किसी पर कुछ बाकी नहीं है।",
   owner_credit_number_owner: (f) => `यह आपका अपना नंबर है। ${name(f)} का WhatsApp नंबर भेजें।`,
@@ -222,6 +228,8 @@ const ml: Set = {
   owner_credit_nothing_owed: (f) => `കണക്കിൽ ${name(f)} ഒന്നും തരാനില്ല.`,
   owner_credit_unknown_person: (f) => `${name(f)} കണക്കിലില്ല. ചേർക്കാൻ അവരുടെ പേരും "owes" എന്നും തുകയും എഴുതൂ.`,
   owner_credit_too_much: (f) => `എഴുതിയില്ല: ഒരു അക്കൗണ്ടിൽ പരമാവധി ${inr(f, "feeInr")} മാത്രമേ കാണിക്കാവൂ, ${name(f)}-ന്റേത് അതിൽ കൂടും.`,
+  owner_credit_over_limit: (f) => `ഇതുവരെ എഴുതിയില്ല: ${name(f)}-ന്റെ അക്കൗണ്ടിൽ ${inr(f, "balanceInr")} ആകും, ഇത് അവരുടെ കടപരിധിയായ ${inr(f, "feeInr")}-നെക്കാൾ കൂടുതലാണ്. എഴുതാൻ "എന്നാലും ചേർക്കൂ" അമർത്തുക, അല്ലെങ്കിൽ ഒന്നും ചെയ്യേണ്ട.`,
+  owner_credit_hold_gone: (f) => `${name(f)}-ന് എഴുതാനായി ഒന്നും കാത്തിരിക്കുന്നില്ല.`,
   owner_credit_list: (f) => `ആര് എത്ര തരാനുണ്ട്: ${need(f, "roster")}`,
   owner_credit_list_empty: () => "കണക്കിൽ ആരും ഒന്നും തരാനില്ല.",
   owner_credit_number_owner: (f) => `അത് നിങ്ങളുടെ സ്വന്തം നമ്പറാണ്. ${name(f)}-ന്റെ WhatsApp നമ്പർ അയയ്ക്കൂ.`,
@@ -286,6 +294,8 @@ const kn: Set = {
   owner_credit_nothing_owed: (f) => `ಲೆಕ್ಕದಲ್ಲಿ ${name(f)} ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ.`,
   owner_credit_unknown_person: (f) => `${name(f)} ಲೆಕ್ಕದಲ್ಲಿ ಇಲ್ಲ. ಸೇರಿಸಲು ಅವರ ಹೆಸರು, "owes" ಮತ್ತು ಮೊತ್ತ ಬರೆಯಿರಿ.`,
   owner_credit_too_much: (f) => `ದಾಖಲಿಸಿಲ್ಲ: ಒಂದು ಖಾತೆಯಲ್ಲಿ ಹೆಚ್ಚೆಂದರೆ ${inr(f, "feeInr")} ಇರಬಹುದು, ${name(f)} ಅವರದು ಅದಕ್ಕಿಂತ ಹೆಚ್ಚಾಗುತ್ತದೆ.`,
+  owner_credit_over_limit: (f) => `ಇನ್ನೂ ದಾಖಲಿಸಿಲ್ಲ: ${name(f)} ಅವರ ಖಾತೆಯಲ್ಲಿ ${inr(f, "balanceInr")} ಆಗುತ್ತದೆ, ಇದು ಅವರ ಸಾಲದ ಮಿತಿ ${inr(f, "feeInr")} ಗಿಂತ ಹೆಚ್ಚು. ದಾಖಲಿಸಲು "ಆದರೂ ಸೇರಿಸಿ" ಒತ್ತಿ, ಇಲ್ಲದಿದ್ದರೆ ಏನೂ ಮಾಡಬೇಡಿ.`,
+  owner_credit_hold_gone: (f) => `${name(f)} ಅವರಿಗೆ ದಾಖಲಿಸಲು ಏನೂ ಕಾಯುತ್ತಿಲ್ಲ.`,
   owner_credit_list: (f) => `ಯಾರು ಎಷ್ಟು ಕೊಡಬೇಕು: ${need(f, "roster")}`,
   owner_credit_list_empty: () => "ಲೆಕ್ಕದಲ್ಲಿ ಯಾರೂ ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ.",
   owner_credit_number_owner: (f) => `ಅದು ನಿಮ್ಮದೇ ಸಂಖ್ಯೆ. ${name(f)} ಅವರ WhatsApp ಸಂಖ್ಯೆ ಕಳುಹಿಸಿ.`,

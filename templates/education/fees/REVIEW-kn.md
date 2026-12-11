@@ -97,7 +97,7 @@ Amounts are always written as ₹1,200 with Western digits; names, dates and lin
 | `fee_case_other_number` | Someone writes from a number with no fee and names another family's fee: nothing of it is shown, the owner is told | ಆ ಶುಲ್ಕದ ವಿವರವನ್ನು ಈ ನಂಬರ್‌ಗೆ ತೋರಿಸಲು ಆಗುವುದಿಲ್ಲ. ಮಾಲೀಕರಿಗೆ ತಿಳಿಸಿದ್ದೇನೆ, ಅವರು ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತಾರೆ. | I can't show that fee to this number. I have told the owner, and they will contact you. |  |
 | `fee_case_other_number_untold` | The same, when the owner could not be told just now | ಆ ಶುಲ್ಕದ ವಿವರವನ್ನು ಈ ನಂಬರ್‌ಗೆ ತೋರಿಸಲು ಆಗುವುದಿಲ್ಲ, ಮತ್ತು ಈಗ ಮಾಲೀಕರನ್ನು ತಲುಪಲು ಆಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ. | I can't show that fee to this number, and I couldn't reach the owner just now. Please try again in a few minutes. |  |
 
-## 2. Messages to the owner (82)
+## 2. Messages to the owner (84)
 
 Most owner messages and the reminders and receipts to parents are also WhatsApp templates, because they are sent by the agent on its own and WhatsApp then carries only an approved template. Meta approves the wording once, so the wording here is what is submitted.
 
@@ -162,6 +162,8 @@ Most owner messages and the reminders and receipts to parents are also WhatsApp 
 | `owner_credit_nothing_owed` | Credit book: the owner asked about someone who owes nothing | ಲೆಕ್ಕದಲ್ಲಿ Aarav Sharma ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ. | Aarav Sharma owes nothing in the book. |  |
 | `owner_credit_unknown_person` | Credit book: the owner wrote "paid" for a name not in the book | Aarav Sharma ಲೆಕ್ಕದಲ್ಲಿ ಇಲ್ಲ. ಸೇರಿಸಲು ಅವರ ಹೆಸರು, "owes" ಮತ್ತು ಮೊತ್ತ ಬರೆಯಿರಿ. | Aarav Sharma is not in the book. To add them, write their name, "owes" and the amount. |  |
 | `owner_credit_too_much` | Credit book: the entry would take the account above the most one account may show (nothing written) | ದಾಖಲಿಸಿಲ್ಲ: ಒಂದು ಖಾತೆಯಲ್ಲಿ ಹೆಚ್ಚೆಂದರೆ ₹1,200 ಇರಬಹುದು, Aarav Sharma ಅವರದು ಅದಕ್ಕಿಂತ ಹೆಚ್ಚಾಗುತ್ತದೆ. | Not written: one account may show at most ₹1,200, and Aarav Sharma's would show more. |  |
+| `owner_credit_over_limit` | Credit book: the entry would take the account above the customer's credit limit; it waits for the owner's "Add anyway" button | ಇನ್ನೂ ದಾಖಲಿಸಿಲ್ಲ: Aarav Sharma ಅವರ ಖಾತೆಯಲ್ಲಿ ₹1,200 ಆಗುತ್ತದೆ, ಇದು ಅವರ ಸಾಲದ ಮಿತಿ ₹1,200 ಗಿಂತ ಹೆಚ್ಚು. ದಾಖಲಿಸಲು "ಆದರೂ ಸೇರಿಸಿ" ಒತ್ತಿ, ಇಲ್ಲದಿದ್ದರೆ ಏನೂ ಮಾಡಬೇಡಿ. | Not written yet: Aarav Sharma's account would show ₹1,200, above their credit limit of ₹1,200. Tap "Add anyway" to write it, or do nothing to leave it out. |  |
+| `owner_credit_hold_gone` | Credit book: the owner tapped "Add anyway" but no entry was waiting (already written, replaced or gone) | Aarav Sharma ಅವರಿಗೆ ದಾಖಲಿಸಲು ಏನೂ ಕಾಯುತ್ತಿಲ್ಲ. | Nothing is waiting to be written for Aarav Sharma. |  |
 | `owner_credit_list` | Credit book: the owner asked "who owes": the list, largest first | ಯಾರು ಎಷ್ಟು ಕೊಡಬೇಕು: 1 Aarav Sharma, 2 Anaya Sharma | Who owes what: 1 Aarav Sharma, 2 Anaya Sharma |  |
 | `owner_credit_list_empty` | Credit book: the owner asked "who owes" and nobody owes anything | ಲೆಕ್ಕದಲ್ಲಿ ಯಾರೂ ಏನೂ ಕೊಡಬೇಕಿಲ್ಲ. | Nobody owes anything in the book. |  |
 | `owner_credit_number_owner` | Credit book: the number given is the owner's own | ಅದು ನಿಮ್ಮದೇ ಸಂಖ್ಯೆ. Aarav Sharma ಅವರ WhatsApp ಸಂಖ್ಯೆ ಕಳುಹಿಸಿ. | That is your own number. Send Aarav Sharma's WhatsApp number. |  |

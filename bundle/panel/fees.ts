@@ -50,7 +50,8 @@ export interface FeesForm {
    * The credit book (24 Nov 2026, the variant "creditBook"; words-credit.ts): present, the form is the credit book's: who owes what today (one person a line: "name, number, amount")
    * and how often a reminder may go and the most one account may show; the batches, students, due day, late fee and waiver are not asked. Absent: a Fees centre, as before.
    */
-  credit?: { people: string; every: string; most: string };
+  /** `limit` (E4, owner 11 Dec 2026): the credit limit for each customer in whole rupees, "" for none; optional so drafts saved before it still load. */
+  credit?: { people: string; every: string; most: string; limit?: string };
 }
 
 const text = (v: string | undefined, max = 120) => (v ?? "").trim().slice(0, max);
@@ -118,7 +119,7 @@ export function feesDraftFromShop(id: string, accountId: string, templateId: str
       timetable, oldDuesStopLink: (s.classes as { oldDuesStopLink?: boolean } | undefined)?.oldDuesStopLink === true,
       keepIds: s.batches.slice(0, MAX_BATCHES).map((b) => b.id),
       // the credit book: its people as the box shows them (the number written as saved), and its two numbers
-      ...(s.creditBook ? { credit: { people: s.creditBook.people.map((p) => `${p.name}, ${p.phone}, ${p.amountInr}`).join("\n"), every: String(s.creditBook.remindEveryDays), most: String(s.creditBook.maxPerPersonInr) } } : {}),
+      ...(s.creditBook ? { credit: { people: s.creditBook.people.map((p) => `${p.name}, ${p.phone}, ${p.amountInr}${p.limitInr !== undefined ? `, ${p.limitInr}` : ""}`).join("\n"), every: String(s.creditBook.remindEveryDays), most: String(s.creditBook.maxPerPersonInr), limit: s.creditBook.limitInr !== undefined ? String(s.creditBook.limitInr) : "" } } : {}),
     },
   };
 }
@@ -142,10 +143,16 @@ const feesOf = (draft: Draft): FeesForm => draft.fees as FeesForm;
 
 // ---- step 1: the centre, its batches and its students -------------------------------------------------------------------------------
 
-/** One person's line of the credit book's box: "Ramesh, 98450 12345, 2400" (the name may hold no comma; the number may hold spaces). */
-export function creditLine(line: string): { name: string; phone: string; amount: string } | undefined {
+/**
+ * One person's line of the credit book's box: "Ramesh, 98450 12345, 2400" (the name may hold no comma; the number may hold spaces).
+ * An optional fourth value is that person's own credit limit (E4): "Ramesh, 98450 12345, 2400, 3000". It overrides the shop's limit
+ * for them, so a trusted regular can run a bigger tab without raising everyone's.
+ */
+export function creditLine(line: string): { name: string; phone: string; amount: string; limit?: string } | undefined {
   const parts = line.split(",").map((p) => p.trim());
-  return parts.length === 3 && parts.every((p) => p !== "") ? { name: parts[0], phone: parts[1], amount: parts[2].replace(/[₹\s]/gu, "") } : undefined;
+  if ((parts.length !== 3 && parts.length !== 4) || parts.some((p) => p === "")) return undefined;
+  const money = (v: string) => v.replace(/[₹\s]/gu, "");
+  return { name: parts[0], phone: parts[1], amount: money(parts[2]), ...(parts.length === 4 ? { limit: money(parts[3]) } : {}) };
 }
 const creditLines = (v: string): string[] => v.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l !== "");
 
@@ -170,6 +177,7 @@ function applyCreditBusiness(draft: Draft, body: Body, w: Words): StepResult {
     if (!phone) problems.push(p.number(i + 1));
     const most = WHOLE.test(fees.credit!.most) ? Number(fees.credit!.most) : CREDIT_DEFAULT_MAX_INR;
     if (!WHOLE.test(x.amount) || Number(x.amount) < 1 || Number(x.amount) > most) problems.push(p.amount(i + 1));
+    if (x.limit !== undefined && (!WHOLE.test(x.limit) || Number(x.limit) < 1 || Number(x.limit) > most)) problems.push(p.limitLine(i + 1));
     const keys = [`n:${x.name.toLowerCase()}`, ...(phone ? [`p:${phone}`] : [])];
     if (keys.some((k) => seen.has(k))) problems.push(p.twice(i + 1));
     keys.forEach((k) => seen.add(k));
@@ -185,12 +193,15 @@ function applyCreditRules(draft: Draft, body: Body, w: Words): StepResult {
   const whole = (v: string, min: number, max: number) => WHOLE.test(v) && Number(v) >= min && Number(v) <= max;
   const next: FeesForm = {
     ...fees, reminderHour: text(body.reminderHour, 3), reminderMost: text(body.reminderMost, 3), partAllowed: body.partAllowed === "on", partMin: text(body.partMin, 9), refund: text(body.refund, 9),
-    credit: { ...fees.credit!, every: text(body.every, 3), most: text(body.most, 9) },
+    credit: { ...fees.credit!, every: text(body.every, 3), most: text(body.most, 9), limit: text(body.limit, 9).replace(/[₹\s,]/gu, "") },
   };
   if (!whole(next.credit!.every, 1, 60)) problems.push(p.everyBad);
   if (!whole(next.reminderHour, 6, 21)) problems.push(p.hourBad);
   if (!whole(next.reminderMost, 1, 12)) problems.push(p.mostBad);
   if (!whole(next.credit!.most, 1, 1_000_000)) problems.push(p.maxBad);
+  // An empty limit means none; a limit above "most" could never hold anything, so it is refused rather than silently ignored.
+  const limit = next.credit!.limit ?? "";
+  if (limit !== "" && !whole(limit, 1, WHOLE.test(next.credit!.most) ? Number(next.credit!.most) : 1_000_000)) problems.push(p.limitBad);
   if (next.partAllowed && !whole(next.partMin, 1, 1_000_000)) problems.push(p.partBad);
   if (!whole(next.refund, 0, 1_000_000)) problems.push(p.refundBad);
   draft.fees = next;
@@ -205,13 +216,13 @@ function buildCreditSettings(draft: Draft, example: Settings, saved?: unknown): 
   const whole = (v: string) => (WHOLE.test(v) ? Number(v) : Number.NaN);
   const people = creditLines(credit.people).map((line) => {
     const x = creditLine(line);
-    return { name: x?.name ?? line, phone: normalizePhone(x?.phone ?? "") ?? x?.phone ?? "", amountInr: whole(x?.amount ?? "") };
+    return { name: x?.name ?? line, phone: normalizePhone(x?.phone ?? "") ?? x?.phone ?? "", amountInr: whole(x?.amount ?? ""), ...(x?.limit !== undefined ? { limitInr: whole(x.limit) } : {}) };
   });
   const upi = !providerById(paymentModuleOf(draft))?.gateway;
   const payment = upi && (vpaProblem(draft.payment?.upiId) !== null || payeeProblem(draft.payment?.payee) !== null) ? PREVIEW_PAYMENT : paymentBlock(draft);
   const raw = {
     name: draft.form.name, ...(fees.address !== "" ? { address: fees.address } : {}), timezone: (saved as { timezone?: string } | undefined)?.timezone ?? example.timezone, languages,
-    creditBook: { maxPerPersonInr: whole(credit.most), remindEveryDays: whole(credit.every), people },
+    creditBook: { maxPerPersonInr: whole(credit.most), remindEveryDays: whole(credit.every), ...((credit.limit ?? "") !== "" ? { limitInr: whole(credit.limit!) } : {}), people },
     reminders: { hour: whole(fees.reminderHour), maxPerMonth: whole(fees.reminderMost) },
     partPayments: { allowed: fees.partAllowed, minInr: fees.partAllowed ? whole(fees.partMin) : 100 },
     refund: { limitInr: whole(fees.refund) },
@@ -226,7 +237,7 @@ function buildCreditSettings(draft: Draft, example: Settings, saved?: unknown): 
 
 /** A new credit book's form: empty, with the template's defaults (the preset "creditBook" makes a draft one). */
 export function newCreditForm(): NonNullable<FeesForm["credit"]> {
-  return { people: "", every: String(CREDIT_DEFAULT_EVERY_DAYS), most: String(CREDIT_DEFAULT_MAX_INR) };
+  return { people: "", every: String(CREDIT_DEFAULT_EVERY_DAYS), most: String(CREDIT_DEFAULT_MAX_INR), limit: "" };
 }
 
 // Fees step 1: the centre, its batches, fees and students into the draft, with problems in the person's language.

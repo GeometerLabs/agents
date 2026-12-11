@@ -92,6 +92,7 @@ function creditRulesBody(c: Ctx, d: Draft, action: string, back: Raw | string, n
   ${h.text(r.every, "every", f.credit!.every, { mode: "numeric", max: 3, help: r.everyHelp })}
   <div class="row">${h.text(r.hour, "reminderHour", f.reminderHour, { mode: "numeric", max: 3 })}${h.text(r.most, "reminderMost", f.reminderMost, { mode: "numeric", max: 3 })}</div>
   ${h.text(r.maxPerPerson, "most", f.credit!.most, { mode: "numeric", max: 9, help: r.maxPerPersonHelp })}
+  ${h.text(r.limit, "limit", f.credit!.limit ?? "", { mode: "numeric", max: 9, help: r.limitHelp })}
   <div class="field"><div class="days"><label><input type="checkbox" name="partAllowed" ${f.partAllowed ? raw("checked") : ""}> ${r.partAllowed}</label></div></div>
   ${h.text(r.partMin, "partMin", f.partMin, { mode: "numeric", max: 9 })}
   ${h.text(r.refund, "refund", f.refund, { mode: "numeric", max: 9, help: r.refundHelp })}

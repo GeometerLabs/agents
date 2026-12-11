@@ -147,6 +147,9 @@ function settingsCases() {
     ["hardware-credit.example.json", "a block that is not an object", (s) => { s.creditBook = [1]; }],
     ["hardware-credit.example.json", "limits out of range and an unknown key", (s) => { s.creditBook.maxPerPersonInr = 0; s.creditBook.remindEveryDays = 61; s.creditBook.colour = 1; }],
     ["hardware-credit.example.json", "people who are wrong", (s) => { s.creditBook.people.push({ name: "  ramesh ", phone: "+919845044444", amountInr: 10 }, { name: "Ravi 2", phone: s.owner.whatsapp, amountInr: 0.5 }, { name: "Bina", phone: "+919845011111", amountInr: 60000, language: "fr", city: "x" }, "x", { phone: "98450" }); }],
+    // E4 (11 Dec 2026): the credit limit for everyone and one person's own, then limits out of range (above the most one account may show, 0, not whole)
+    ["hardware-credit.example.json", "a credit limit for everyone and one person's own", (s) => { s.creditBook.limitInr = 5000; s.creditBook.people[0].limitInr = 3000; }],
+    ["hardware-credit.example.json", "credit limits out of range", (s) => { s.creditBook.limitInr = 60000; s.creditBook.people[1].limitInr = 0; s.creditBook.people[2].limitInr = 1.5; }],
     ["hardware-credit.example.json", "people that are not a list", (s) => { s.creditBook.people = { name: "Ramesh" }; }],
     ["hardware-credit.example.json", "what a credit shop has not", (s) => { s.batches = []; s.students = []; s.lateFeeInr = 50; s.joiningMidMonth = "full"; s.classes = {}; s.waiver = { limitInr: 100 }; }],
     ["hardware-credit.example.json", "a late fee of 0 and a waiver limit of 0", (s) => { s.lateFeeInr = 0; s.waiver = { limitInr: 0 }; }],

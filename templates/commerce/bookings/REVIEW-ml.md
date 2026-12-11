@@ -1859,7 +1859,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.business.name` | കടയുടെ പേര് | Shop name |  |
 | `credit.panel.business.address` | വിലാസം (നിർബന്ധമില്ല) | Address (optional) |  |
 | `credit.panel.business.people` | ഇന്ന് ആര് എത്ര തരാനുണ്ട് | Who owes what today |  |
-| `credit.panel.business.peopleHelp` | ഓരോ വരിയിലും ഒരാൾ: പേര്, WhatsApp നമ്പർ, തരാനുള്ള തുക രൂപയിൽ. ഉദാഹരണം: Ramesh, 98450 12345, 2400. ആരുമില്ലാതെ തുടങ്ങാൻ ഒഴിച്ചിടുക; ഉടമ പിന്നീട് WhatsApp-ൽ ചേർക്കും ("Ramesh owes 2400"). | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
+| `credit.panel.business.peopleHelp` | ഓരോ വരിയിലും ഒരാൾ: പേര്, WhatsApp നമ്പർ, തരാനുള്ള തുക രൂപയിൽ. ഉദാഹരണം: Ramesh, 98450 12345, 2400. വേണമെങ്കിൽ, നാലാമത്തെ മൂല്യം ആ ആളുടെ സ്വന്തം കടപരിധിയാണ്. ആരുമില്ലാതെ തുടങ്ങാൻ ഒഴിച്ചിടുക; ഉടമ പിന്നീട് WhatsApp-ൽ ചേർക്കും ("Ramesh owes 2400"). | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. A fourth value, if you want one, is that person's own credit limit. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
 | `credit.panel.business.numbersNote` | നമ്പറുകൾ കടയുടെ സെർവറിൽ മാത്രം നിൽക്കും. ഇപ്പോൾ ആർക്കും ഒന്നും അയയ്ക്കില്ല: ഉടമ ചോദിക്കൂ അമർത്തുമ്പോൾ മാത്രം ഓരോരുത്തർക്കും ആദ്യ സന്ദേശം, അവർ സമ്മതിച്ചതിനു ശേഷം മാത്രം ഓർമ്മപ്പെടുത്തലുകൾ. | The numbers stay on the shop's server. Nothing is sent to anyone now: each person gets a first message only when the owner taps Ask, and reminders only after they say yes. |  |
 | `credit.panel.rules.every` | ഓർമ്മപ്പെടുത്തൽ പരമാവധി ഓരോ (ദിവസം) | A reminder at most every (days) |  |
 | `credit.panel.rules.everyHelp` | സമ്മതിച്ചവർക്ക് മാത്രം, താഴെയുള്ള മണിക്കൂറിൽ, എന്തെങ്കിലും ബാക്കിയുള്ളപ്പോൾ ഓർമ്മപ്പെടുത്തലുകൾ പോകും. | Reminders go only to people who said yes, at the hour below, while something is owed. |  |
@@ -1867,6 +1867,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.rules.most` | ഒരാൾക്ക് ഒരു മാസത്തിൽ പരമാവധി ഓർമ്മപ്പെടുത്തലുകൾ | Most reminders to one person in a month |  |
 | `credit.panel.rules.maxPerPerson` | ഒരു അക്കൗണ്ടിൽ പരമാവധി (₹) | Most one account may show (₹) |  |
 | `credit.panel.rules.maxPerPersonHelp` | പേയ്മെന്റ് ലിങ്ക് ഒരിക്കലും ഇതിൽ കൂടില്ല. ഇത് കടം എഴുതുന്നത് തടയില്ല; തെറ്റായി ടൈപ്പ് ചെയ്ത തുക തടയും. | A payment link is never for more. It does not stop the owner writing credit; it stops a mistyped amount. |  |
+| `credit.panel.rules.limit` | ഓരോ ഉപഭോക്താവിന്റെയും കടപരിധി (₹, നിർബന്ധമില്ല) | Credit limit for each customer (₹, optional) |  |
+| `credit.panel.rules.limitHelp` | ഇതിന് മുകളിലുള്ള പുതിയ എൻട്രി, നിങ്ങൾ WhatsApp-ൽ "എന്നാലും ചേർക്കൂ" അമർത്തുന്നത് വരെ കാത്തിരിക്കും. പരിധി വേണ്ടെങ്കിൽ ഒഴിച്ചിടുക. ഒരാളുടെ സ്വന്തം പരിധി അവരുടെ വരിയിൽ നാലാമത്തെ മൂല്യമായി എഴുതാം: Ramesh, 98450 12345, 2400, 3000. | Above this, a new entry waits until you tap "Add anyway" on WhatsApp. Leave it empty for no limit. One person's own limit can go as a fourth value on their line: Ramesh, 98450 12345, 2400, 3000. |  |
 | `credit.panel.rules.partAllowed` | ഉപഭോക്താക്കൾക്ക് ഭാഗം അടയ്ക്കാം | Customers may pay part |  |
 | `credit.panel.rules.partMin` | ഏറ്റവും കുറഞ്ഞ ഭാഗം (₹) | Least part payment (₹) |  |
 | `credit.panel.rules.refund` | ഏജന്റിന് സ്വയം ചോദിക്കാവുന്ന റീഫണ്ട് (₹) | Refund the agent may ask for on its own (₹) |  |
@@ -1884,6 +1886,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.problems.maxBad` | ഒരു അക്കൗണ്ടിന്റെ പരിധി 1 മുതൽ 10,00,000 വരെ പൂർണ്ണ രൂപ ആയിരിക്കണം. | The most one account may show must be whole rupees from 1 to 10,00,000. |  |
 | `credit.panel.problems.partBad` | ഏറ്റവും കുറഞ്ഞ ഭാഗം 0-ന് മുകളിൽ പൂർണ്ണ രൂപ ആയിരിക്കണം. | The least part payment must be whole rupees above 0. |  |
 | `credit.panel.problems.refundBad` | റീഫണ്ട് പരിധി പൂർണ്ണ രൂപയിൽ ആയിരിക്കണം. | The refund limit must be whole rupees. |  |
+| `credit.panel.problems.limitBad` | കടപരിധി 0-ന് മുകളിൽ പൂർണ്ണ രൂപയിൽ, ഒരു അക്കൗണ്ടിന്റെ പരിധി വരെ ആയിരിക്കണം, അല്ലെങ്കിൽ ഒഴിച്ചിടുക. | The credit limit must be whole rupees above 0, at most the most one account may show, or empty. |  |
+| `credit.panel.problems.limitLine` | വരി 2: കടപരിധി (നാലാമത്തെ മൂല്യം) 0-ന് മുകളിൽ പൂർണ്ണ രൂപയിൽ, ഒരു അക്കൗണ്ടിന്റെ പരിധി വരെ ആയിരിക്കണം. | Line 2: the credit limit (the fourth value) must be whole rupees above 0, at most the most one account may show. |  |
 | `credit.owner.title` | കടം കണക്ക് | Credit book |  |
 | `credit.owner.note` | ആര് എത്ര തരാനുണ്ട്. ഈ പട്ടിക നിങ്ങൾ മാത്രം കാണുന്നു. നിങ്ങൾ ചോദിക്കൂ അമർത്തുന്നതുവരെ ഉപഭോക്താവിന് ഒന്നും പോകില്ല, അവർ സമ്മതിച്ചതിനു ശേഷം മാത്രമേ ഓർമ്മപ്പെടുത്തലുകൾ തുടങ്ങൂ. | Who owes what. Only you see this list. Nothing goes to a customer until you tap Ask, and reminders start only after they say yes. |  |
 | `credit.owner.boxLabel` | കണക്കിൽ എഴുതുക | Write in the book |  |

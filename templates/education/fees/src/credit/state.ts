@@ -19,6 +19,9 @@ export interface CreditAccount {
   /** The calendar month ("2026-11") the reminder count is for, and how many reminders went in it: reminders.maxPerMonth is a cap per calendar month for a running account. */
   remindMonth?: string;
   remindCount?: number;
+  /** E4 (11 Dec 2026): an entry over the customer's credit limit, waiting for the owner's "Add anyway", and when it was held. A newer entry for the account replaces it. */
+  heldInr?: number;
+  heldAtMs?: number;
   /** Opened from the settings' `creditBook.people` (at setup), not from the owner's words. */
   fromSettings?: boolean;
 }

@@ -154,7 +154,12 @@ the panel's preset "Hardware or electrical shop: credit book" sets it up in one 
 - **Reminders** go at most every `remindEveryDays` (7) at the reminder hour, and at most `reminders.maxPerMonth` in a calendar month (an account runs across months); a part
   payment leaves a reminder for the rest; once the record shows the account paid, none.
 - **Who owes what is the owner's alone**: their WhatsApp list and the credit section of their page (names, never numbers); no customer, page or report lists it.
-- **`maxPerPersonInr`** is the most one account may show, because a payment link is never for more (Guard's bound). It is not a credit ceiling (E4, not approved).
+- **`maxPerPersonInr`** is the most one account may show, because a payment link is never for more (Guard's bound). It is not the credit limit.
+- **The credit limit** (E4, owner 11 Dec 2026), set by the owner during setup: `creditBook.limitInr` for each customer, and a person's own `limitInr` (the fourth
+  value on their line in the setup form) that replaces it for them. Both are optional. An entry that takes an account above its limit is **held, not refused**: the owner
+  gets "Not written yet: Ramesh's account would show ₹6,000, above their credit limit of ₹5,000" with an "Add anyway" button. The tap writes that one entry
+  (recorded as `owner_over_limit`); doing nothing leaves it out; the next entry for that person replaces a held one. The limit is read from the settings each time, so a
+  change takes effect at once. An opening amount above a limit is allowed (it is owed already). The message is a reply to the owner's own, so it needs no WhatsApp template.
 - **The monthly page** counts what was owed at the month's start, what was paid after a reminder, the credit reminders sent, and the reminders after a recorded payment (0).
 - **Words** are an adult's about their own account ([`src/credit/words.ts`](src/credit/words.ts)), four languages, machine-written and on the review sheets.
 

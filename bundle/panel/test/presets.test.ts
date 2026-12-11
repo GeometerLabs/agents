@@ -17,7 +17,8 @@ import { validateSettings as validateOrders } from "../../../templates/commerce/
 import { validateSettings as validateStock } from "../../../templates/commerce/stock-orders/src/settings.ts";
 import { applyBusiness, applyDeposit, buildSettings, newDraft } from "../setup.ts";
 import type { Draft } from "../setup.ts";
-import { applyFeesBusiness, applyFeesRules, buildFeesSettings, newFeesDraft } from "../fees.ts";
+import { CREDIT_WORDS } from "../words-credit.ts";
+import { applyFeesBusiness, applyFeesRules, buildFeesSettings, creditLine, feesDraftFromShop, newFeesDraft } from "../fees.ts";
 import { applyOrdersBusiness, applyOrdersRules, buildOrdersSettings, newOrdersDraft } from "../orders.ts";
 import { applyStockBusiness, applyStockRules, buildStockSettings, newStockDraft } from "../stock.ts";
 import { PHONE_TEMPLATES, PRESETS_DIR, VARIANTS, applyPreset, cleanTrade, loadPresets, MAX_TRADE, presetTexts, readPreset, tradeLabel } from "../presets.ts";
@@ -141,6 +142,43 @@ test("every preset, in every language, goes through its form's steps and its pre
     }
     else if (preset.template === "fees") assert.equal(built.settings.classes, undefined);
   }
+});
+
+// E4 (owner 11 Dec 2026): the owner sets the credit limit during setup: one for each customer on step 2, and a person's own as the fourth value on their line.
+test("the credit book's setup writes the shop's credit limit and a person's own, refuses one out of range, and shows both again when the shop is changed", () => {
+  const credit = presets.find((p) => p.id === "hardware-credit")!;
+  const example = must(validateFees(json("education/fees/settings/bright-tuition.example.json")));
+  const w = WORDS.en;
+  const start = () => { const d = newFeesDraft("d1", "a1", tpl("fees"), example, NOW); applyPreset(d, credit, "en"); return d; };
+  const rules = (d: Draft, limit: string) => { const g = (d as any).fees; return applyFeesRules(d, { every: g.credit.every, reminderHour: g.reminderHour, reminderMost: g.reminderMost, most: "20000", limit, partAllowed: "on", partMin: "100", refund: g.refund }, w).problems; };
+  assert.deepEqual(creditLine("Ramesh, 98450 11111, 2400, ₹3000"), { name: "Ramesh", phone: "98450 11111", amount: "2400", limit: "3000" });
+  assert.equal(creditLine("Ramesh, 98450 11111, 2400, 3000, 9"), undefined, "five values is not a line");
+
+  const d = start();
+  assert.deepEqual(applyFeesBusiness(d, { name: "Test Hardware", address: "", people: "Ramesh, 98450 11111, 2400, 8000\nSuresh Electricals, +919845022222, 7850" }, w).problems, []);
+  assert.deepEqual(rules(d, "5,000"), [], "a limit may be typed with a comma");
+  d.ownerNumber = "+919876543210"; d.payment = { module: "upi", upiId: "shop@okicici", payee: "Test Shop" };
+  const built = buildFeesSettings(d, example) as any;
+  assert.ok(built.ok, built.errors?.join("; "));
+  assert.equal(built.settings.creditBook.limitInr, 5000);
+  assert.deepEqual(built.settings.creditBook.people.map((p: any) => p.limitInr), [8000, undefined], "Ramesh has his own; Suresh Electricals has the shop's");
+
+  // changing the shop later shows the same limits in the same boxes
+  const again = feesDraftFromShop("d2", "a1", "fees", "test-hardware", built.settings, undefined, { schema: 1, receipts: {} } as never, NOW) as any;
+  assert.equal(again.fees.credit.limit, "5000");
+  assert.match(again.fees.credit.people, /^Ramesh, \+919845011111, 2400, 8000\nSuresh Electricals, \+919845022222, 7850$/u);
+
+  // no limit: the box left empty writes none
+  const none = start();
+  applyFeesBusiness(none, { name: "Test Hardware", address: "", people: "" }, w);
+  assert.deepEqual(rules(none, ""), []);
+  none.ownerNumber = "+919876543210"; none.payment = { module: "upi", upiId: "shop@okicici", payee: "Test Shop" };
+  assert.equal((buildFeesSettings(none, example) as any).settings.creditBook.limitInr, undefined);
+
+  // out of range: zero, above the most one account may show, and a person's own limit that is not whole rupees
+  assert.deepEqual(rules(start(), "0"), [CREDIT_WORDS.en.problems.limitBad]);
+  assert.deepEqual(rules(start(), "25000"), [CREDIT_WORDS.en.problems.limitBad], "a limit above the most one account may show could never hold anything");
+  assert.deepEqual(applyFeesBusiness(start(), { name: "Test Hardware", address: "", people: "Ramesh, 98450 11111, 2400, 30.5" }, w).problems, [CREDIT_WORDS.en.problems.limitLine(1)]);
 });
 
 test("every value of a preset stays editable: it is text in the form's own boxes, and the draft remembers the trade and the suggested character", () => {

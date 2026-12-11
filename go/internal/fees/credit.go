@@ -32,6 +32,9 @@ import (
 // creditAskButton is the owner's "Ask Ramesh" button's id: credit-ask:<account ref>.
 const creditAskButton = "credit-ask:"
 
+// creditAddButton is the owner's "Add anyway" button's id (E4): credit-add:<account ref>. It writes the entry held over that account's credit limit.
+const creditAddButton = "credit-add:"
+
 // waitingForNumberMs is how long an entry for a name the book does not know waits for its number.
 const waitingForNumberMs = day
 
@@ -100,7 +103,8 @@ func (a *Agent) creditOpen() {
 }
 
 // addCredit is one entry in an account: the open fee grows by the amount (a fee_charged for it in the books), or a new fee opens. It is refused when the account would show
-// more than the most one account may show (the bound Guard holds a link to). E4 would be checked here (see the file's head). ok false: refused, and the record says why.
+// more than the most one account may show (the bound Guard holds a link to). The credit limit (E4) is checked before this, in creditEntry, because it holds for the owner's
+// yes instead of refusing; this stays the one hard stop. ok false: refused, and the record says why.
 func (a *Agent) addCredit(acc *CreditAccount, amountInr int64, by string) (*Due, bool) {
 	d := a.openCreditDue(acc)
 	before := int64(0)
@@ -124,8 +128,11 @@ func (a *Agent) addCredit(acc *CreditAccount, amountInr int64, by string) (*Due,
 		d.FeeInr += amountInr
 	}
 	who := "the owner wrote it"
-	if by == "settings" {
+	switch by {
+	case "settings":
 		who = "from the settings, at setup"
+	case "owner_over_limit":
+		who = "the owner wrote it and said Add anyway, above the customer's credit limit"
 	}
 	a.post(moneyEvent("fee_charged", d.ID, amountInr*100), func(m map[string]string) {
 		a.creditLog(d, acc, "credit_add", "confirmed", merge(map[string]string{"amountPaise": itoa(amountInr * 100), "by": by, "month": d.Month}, m),
@@ -285,6 +292,15 @@ func (a *Agent) creditOwner(d *Due, acc *CreditAccount, template string, o sayOp
 // does not take is still answered with its help line, because a customer's number is never handed to the assistant or a model.
 func (a *Agent) creditOwnerText(text, replyID string) (bool, error) {
 	c := a.book()
+	if strings.HasPrefix(replyID, creditAddButton) {
+		acc := c.byRef(strings.TrimPrefix(replyID, creditAddButton))
+		if acc == nil {
+			return false, nil
+		}
+		a.log(nil, a.owner(), "owner_credit", "confirmed", map[string]any{"kind": "add_anyway", "via": "button"}, logMore{refs: map[string]string{"kind": "add_anyway", "account": acc.Ref}, notes: "the owner tapped Add anyway"})
+		a.creditAddAnyway(acc)
+		return true, nil
+	}
 	if strings.HasPrefix(replyID, creditAskButton) {
 		acc := c.byRef(strings.TrimPrefix(replyID, creditAskButton))
 		if acc == nil {
@@ -399,9 +415,60 @@ func (a *Agent) creditNewAccount(name, phone string) (*CreditAccount, bool) {
 	return acc, true
 }
 
-// creditEntry is "Ramesh owes 2,400": the entry, then the owner's read-back (with the Ask button while the customer has not been asked).
+// creditLimitOf is the account's credit limit (E4): the person's own "limitInr" in the settings, else the shop's "creditBook.limitInr"; 0 is no limit. It is read from the
+// settings each time, not saved on the account, so a limit changed at setup holds at once for everyone.
+func (a *Agent) creditLimitOf(acc *CreditAccount) int64 {
+	for _, p := range a.settings.Credit.People {
+		if p.Phone == acc.Phone && p.LimitInr > 0 {
+			return p.LimitInr
+		}
+	}
+	return a.settings.Credit.LimitInr
+}
+
+// creditEntry is "Ramesh owes 2,400": the entry, then the owner's read-back (with the Ask button while the customer has not been asked). An entry that would take the account
+// above its credit limit (E4) is not written yet: it is held on the account and the owner gets "Add anyway". It is held, not refused, because in a khata the goods have often
+// already gone; the limit's job is to make the owner decide, never to lose what is owed. Above the most one account may show it is still refused (addCredit), limit or not.
 func (a *Agent) creditEntry(acc *CreditAccount, amountInr int64) {
-	d, ok := a.addCredit(acc, amountInr, "owner")
+	// a newer entry replaces a held one: the owner's latest words are what counts, and an old "Add anyway" then writes nothing
+	acc.HeldInr, acc.HeldAtMs = 0, nil
+	if limit := a.creditLimitOf(acc); limit > 0 {
+		d := a.openCreditDue(acc)
+		before := int64(0)
+		if d != nil {
+			before = balanceInr(d)
+		}
+		after := before + amountInr
+		if after > limit && after <= a.settings.Credit.MaxPerPersonInr {
+			now := a.now()
+			acc.HeldInr, acc.HeldAtMs = amountInr, &now
+			a.creditLog(d, acc, "credit_add", "held_for_owner", map[string]string{"amountPaise": itoa(amountInr * 100), "by": "owner", "limitPaise": itoa(limit * 100)},
+				fmt.Sprintf("the account would show %s, above this customer's credit limit (%s): held for the owner's Add anyway, nothing written yet", language.FormatInr(float64(after)), language.FormatInr(float64(limit))),
+				hold("credit-limit", "An entry above the customer's credit limit is written only after the owner says Add anyway."))
+			w := WordsFor(a.settings.Owner.Language)
+			title := bookings.Clip(w.Labels["creditAddAnyway"], bookings.WordsFor("en").Limits.ButtonTitle)
+			a.creditOwner(d, acc, "owner_credit_over_limit", sayOpts{balanceInr: N(after), feeInr: N(limit), offer: &offer{choices: []messaging.Choice{{ID: creditAddButton + acc.Ref, Title: title}}}})
+			return
+		}
+	}
+	a.writeCreditEntry(acc, amountInr, "owner")
+}
+
+// creditAddAnyway is the owner's "Add anyway" tap (E4): the held entry is written as the owner's own entry, once. A tap with nothing held (already written, or replaced by a
+// newer entry's hold that this tap's message did not show) writes nothing and says so.
+func (a *Agent) creditAddAnyway(acc *CreditAccount) {
+	if acc.HeldInr <= 0 {
+		a.creditOwner(a.openCreditDue(acc), acc, "owner_credit_hold_gone", sayOpts{})
+		return
+	}
+	amount := acc.HeldInr
+	acc.HeldInr, acc.HeldAtMs = 0, nil
+	a.writeCreditEntry(acc, amount, "owner_over_limit")
+}
+
+// writeCreditEntry writes one entry and reads it back to the owner (the part of creditEntry after the limit).
+func (a *Agent) writeCreditEntry(acc *CreditAccount, amountInr int64, by string) {
+	d, ok := a.addCredit(acc, amountInr, by)
 	if !ok {
 		a.creditOwner(d, acc, "owner_credit_too_much", sayOpts{feeInr: N(a.settings.Credit.MaxPerPersonInr)})
 		return

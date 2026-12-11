@@ -1812,7 +1812,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.business.name` | दुकान का नाम | Shop name |  |
 | `credit.panel.business.address` | पता (ज़रूरी नहीं) | Address (optional) |  |
 | `credit.panel.business.people` | आज किस पर कितना बाकी है | Who owes what today |  |
-| `credit.panel.business.peopleHelp` | हर लाइन पर एक व्यक्ति: नाम, WhatsApp नंबर, बाकी रकम रुपये में। उदाहरण: Ramesh, 98450 12345, 2400। खाली छोड़ें तो किसी के बिना शुरू होगा; मालिक बाद में WhatsApp पर जोड़ते हैं ("Ramesh owes 2400")। | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
+| `credit.panel.business.peopleHelp` | हर लाइन पर एक व्यक्ति: नाम, WhatsApp नंबर, बाकी रकम रुपये में। उदाहरण: Ramesh, 98450 12345, 2400। चाहें तो चौथी चीज़ उस व्यक्ति की अपनी उधार सीमा है। खाली छोड़ें तो किसी के बिना शुरू होगा; मालिक बाद में WhatsApp पर जोड़ते हैं ("Ramesh owes 2400")। | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. A fourth value, if you want one, is that person's own credit limit. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
 | `credit.panel.business.numbersNote` | नंबर दुकान के सर्वर पर ही रहते हैं। अभी किसी को कुछ नहीं भेजा जाता: हर व्यक्ति को पहला संदेश तभी जाता है जब मालिक पूछें दबाएँ, और याद उनके हाँ कहने के बाद ही। | The numbers stay on the shop's server. Nothing is sent to anyone now: each person gets a first message only when the owner taps Ask, and reminders only after they say yes. |  |
 | `credit.panel.rules.every` | याद ज़्यादा से ज़्यादा हर (दिन) | A reminder at most every (days) |  |
 | `credit.panel.rules.everyHelp` | याद सिर्फ़ उन्हें जाती है जिन्होंने हाँ कहा, नीचे दिए घंटे पर, जब तक कुछ बाकी है। | Reminders go only to people who said yes, at the hour below, while something is owed. |  |
@@ -1820,6 +1820,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.rules.most` | एक व्यक्ति को एक महीने में ज़्यादा से ज़्यादा याद | Most reminders to one person in a month |  |
 | `credit.panel.rules.maxPerPerson` | एक खाते में ज़्यादा से ज़्यादा (₹) | Most one account may show (₹) |  |
 | `credit.panel.rules.maxPerPersonHelp` | भुगतान लिंक कभी इससे ज़्यादा का नहीं होता। यह उधार लिखने से नहीं रोकता; गलत टाइप हुई रकम रोकता है। | A payment link is never for more. It does not stop the owner writing credit; it stops a mistyped amount. |  |
+| `credit.panel.rules.limit` | हर ग्राहक की उधार सीमा (₹, ज़रूरी नहीं) | Credit limit for each customer (₹, optional) |  |
+| `credit.panel.rules.limitHelp` | इससे ऊपर की नई एंट्री तब तक रुकी रहती है जब तक आप WhatsApp पर "फिर भी जोड़ें" न दबाएँ। कोई सीमा न हो तो खाली छोड़ें। किसी एक व्यक्ति की अपनी सीमा उनकी लाइन में चौथी चीज़ के रूप में लिखें: Ramesh, 98450 12345, 2400, 3000। | Above this, a new entry waits until you tap "Add anyway" on WhatsApp. Leave it empty for no limit. One person's own limit can go as a fourth value on their line: Ramesh, 98450 12345, 2400, 3000. |  |
 | `credit.panel.rules.partAllowed` | ग्राहक कुछ हिस्सा भर सकते हैं | Customers may pay part |  |
 | `credit.panel.rules.partMin` | सबसे कम हिस्सा (₹) | Least part payment (₹) |  |
 | `credit.panel.rules.refund` | एजेंट ख़ुद जितना रिफंड माँग सकता है (₹) | Refund the agent may ask for on its own (₹) |  |
@@ -1837,6 +1839,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.problems.maxBad` | एक खाते की सीमा 1 से 10,00,000 पूरे रुपये हो। | The most one account may show must be whole rupees from 1 to 10,00,000. |  |
 | `credit.panel.problems.partBad` | सबसे कम हिस्सा 0 से ऊपर पूरे रुपये हो। | The least part payment must be whole rupees above 0. |  |
 | `credit.panel.problems.refundBad` | रिफंड सीमा पूरे रुपये में हो। | The refund limit must be whole rupees. |  |
+| `credit.panel.problems.limitBad` | उधार सीमा 0 से ऊपर पूरे रुपये में हो, एक खाते की सीमा तक, या खाली छोड़ें। | The credit limit must be whole rupees above 0, at most the most one account may show, or empty. |  |
+| `credit.panel.problems.limitLine` | लाइन 2: उधार सीमा (चौथी चीज़) 0 से ऊपर पूरे रुपये में हो, एक खाते की सीमा तक। | Line 2: the credit limit (the fourth value) must be whole rupees above 0, at most the most one account may show. |  |
 | `credit.owner.title` | उधार खाता | Credit book |  |
 | `credit.owner.note` | किस पर कितना बाकी है। यह सूची सिर्फ़ आप देखते हैं। जब तक आप पूछें न दबाएँ, ग्राहक को कुछ नहीं जाता, और याद उनके हाँ कहने के बाद ही शुरू होती है। | Who owes what. Only you see this list. Nothing goes to a customer until you tap Ask, and reminders start only after they say yes. |  |
 | `credit.owner.boxLabel` | खाते में लिखें | Write in the book |  |

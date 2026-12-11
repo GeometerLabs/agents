@@ -33,6 +33,9 @@ type CreditAccount struct {
 	RemindMonth  string `json:"remindMonth,omitempty"`
 	RemindCount  int64  `json:"remindCount,omitempty"`
 	FromSettings bool   `json:"fromSettings,omitempty"`
+	// HeldInr and HeldAtMs are an entry over the customer's credit limit (E4, 11 Dec 2026) waiting for the owner's "Add anyway"; a newer entry for the account replaces it.
+	HeldInr  int64  `json:"heldInr,omitempty"`
+	HeldAtMs *int64 `json:"heldAtMs,omitempty"`
 }
 
 // CreditWaiting is state.ts CreditWaiting: an entry for a name the book does not know, waiting for that person's number.

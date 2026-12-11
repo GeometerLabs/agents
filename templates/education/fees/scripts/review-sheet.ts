@@ -171,6 +171,8 @@ const WHEN: Record<TemplateId, string> = {
   owner_credit_nothing_owed: "Credit book: the owner asked about someone who owes nothing",
   owner_credit_unknown_person: "Credit book: the owner wrote \"paid\" for a name not in the book",
   owner_credit_too_much: "Credit book: the entry would take the account above the most one account may show (nothing written)",
+  owner_credit_over_limit: "Credit book: the entry would take the account above the customer's credit limit; it waits for the owner's \"Add anyway\" button",
+  owner_credit_hold_gone: "Credit book: the owner tapped \"Add anyway\" but no entry was waiting (already written, replaced or gone)",
   owner_credit_list: "Credit book: the owner asked \"who owes\": the list, largest first",
   owner_credit_list_empty: "Credit book: the owner asked \"who owes\" and nobody owes anything",
   owner_credit_number_owner: "Credit book: the number given is the owner's own",

@@ -27,18 +27,21 @@ const (
 	CreditDefaultEveryDays = 7
 )
 
-// CreditPerson is one person's opening balance (credit/settings.ts CreditPerson); Language "" when left out.
+// CreditPerson is one person's opening balance (credit/settings.ts CreditPerson); Language "" when left out. LimitInr is this person's own credit limit (E4), 0 when left out.
 type CreditPerson struct {
 	Name      string
 	Phone     string
 	AmountInr int64
 	Language  string
+	LimitInr  int64
 }
 
-// CreditBook is credit/settings.ts CreditBookSettings.
+// CreditBook is credit/settings.ts CreditBookSettings. LimitInr is the credit limit for each customer (E4, owner 11 Dec 2026), 0 when left out (no limit). Unlike
+// MaxPerPersonInr (a hard stop, the bound a payment link is held to) an entry over the limit is not refused: it waits for the owner's "Add anyway" (credit.go creditEntry).
 type CreditBook struct {
 	MaxPerPersonInr int64
 	RemindEveryDays int64
+	LimitInr        int64
 	People          []CreditPerson
 }
 
@@ -58,7 +61,7 @@ func readCreditBook(r *bookings.SettingsReader, in map[string]any, langs []strin
 		r.Add(`The credit book ("creditBook") must look like {"maxPerPersonInr": 50000, "remindEveryDays": 7, "people": []}.`)
 		return nil
 	}
-	r.UnknownKeys(m, "/creditBook", []string{"maxPerPersonInr", "remindEveryDays", "people"}, "the credit book")
+	r.UnknownKeys(m, "/creditBook", []string{"maxPerPersonInr", "remindEveryDays", "limitInr", "people"}, "the credit book")
 	most, mostOK := int64(CreditDefaultMaxInr), true
 	if x, has := m["maxPerPersonInr"]; has {
 		most, mostOK = bookings.IsWhole(x)
@@ -74,7 +77,21 @@ func readCreditBook(r *bookings.SettingsReader, in map[string]any, langs []strin
 	if !everyWhole || every < 1 || every > 60 {
 		r.Add(`How often a reminder may go ("creditBook.remindEveryDays") must be a whole number of days from 1 to 60.`)
 	}
-	out := &CreditBook{MaxPerPersonInr: CreditDefaultMaxInr, RemindEveryDays: CreditDefaultEveryDays, People: []CreditPerson{}}
+	// E4: a limit above the hard stop would never be reached, so it is refused rather than silently meaningless
+	limitOK := func(x any) (int64, bool) {
+		n, whole := bookings.IsWhole(x)
+		return n, whole && n >= 1 && (!mostOK || n <= most)
+	}
+	limit := int64(0)
+	if x, has := m["limitInr"]; has {
+		n, ok := limitOK(x)
+		if !ok {
+			r.Add(`The credit limit for each customer ("creditBook.limitInr") must be whole rupees from 1 to the most one account may show.`)
+		} else {
+			limit = n
+		}
+	}
+	out := &CreditBook{MaxPerPersonInr: CreditDefaultMaxInr, RemindEveryDays: CreditDefaultEveryDays, LimitInr: limit, People: []CreditPerson{}}
 	if mostOK {
 		out.MaxPerPersonInr = most
 	}
@@ -99,7 +116,7 @@ func readCreditBook(r *bookings.SettingsReader, in map[string]any, langs []strin
 				r.Add(`%s in the credit book must look like {"name": "Ramesh", "phone": "+919800000000", "amountInr": 2400}.`, label)
 				continue
 			}
-			r.UnknownKeys(obj, fmt.Sprintf("/creditBook/people/%d", i), []string{"name", "phone", "amountInr", "language"}, label)
+			r.UnknownKeys(obj, fmt.Sprintf("/creditBook/people/%d", i), []string{"name", "phone", "amountInr", "language", "limitInr"}, label)
 			name := ""
 			if n, ok := obj["name"].(string); ok {
 				name = creditName(n)
@@ -129,6 +146,15 @@ func readCreditBook(r *bookings.SettingsReader, in map[string]any, langs []strin
 				}
 				r.Add(`%s's language ("language") must be one of the shop's languages: %s.`, label, strings.Join(quoted, ", "))
 			}
+			personLimit := int64(0)
+			if x, has := obj["limitInr"]; has {
+				n, ok := limitOK(x)
+				if !ok {
+					r.Add(`%s's credit limit ("limitInr") must be whole rupees from 1 to the most one account may show.`, label)
+				} else {
+					personLimit = n
+				}
+			}
 			key := language.LowerJS(name)
 			if name != "" && names[key] {
 				r.Add(`%s is in the credit book twice. Give each person a name the owner can tell apart, like "Ramesh K".`, label)
@@ -143,7 +169,7 @@ func readCreditBook(r *bookings.SettingsReader, in map[string]any, langs []strin
 				phones[phone] = true
 			}
 			if nameOK && phoneOK && amountOK {
-				p := CreditPerson{Name: name, Phone: phone, AmountInr: amount}
+				p := CreditPerson{Name: name, Phone: phone, AmountInr: amount, LimitInr: personLimit}
 				if contains(langs, ls) {
 					p.Language = ls
 				}

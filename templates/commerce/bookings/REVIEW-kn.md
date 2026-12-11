@@ -1859,7 +1859,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.business.name` | ಅಂಗಡಿಯ ಹೆಸರು | Shop name |  |
 | `credit.panel.business.address` | ವಿಳಾಸ (ಐಚ್ಛಿಕ) | Address (optional) |  |
 | `credit.panel.business.people` | ಇಂದು ಯಾರು ಎಷ್ಟು ಕೊಡಬೇಕು | Who owes what today |  |
-| `credit.panel.business.peopleHelp` | ಪ್ರತಿ ಸಾಲಿನಲ್ಲಿ ಒಬ್ಬರು: ಹೆಸರು, WhatsApp ಸಂಖ್ಯೆ, ಕೊಡಬೇಕಾದ ಮೊತ್ತ ರೂಪಾಯಿಯಲ್ಲಿ. ಉದಾಹರಣೆ: Ramesh, 98450 12345, 2400. ಯಾರೂ ಇಲ್ಲದೆ ಶುರು ಮಾಡಲು ಖಾಲಿ ಬಿಡಿ; ಮಾಲೀಕರು ನಂತರ WhatsApp-ನಲ್ಲಿ ಸೇರಿಸುತ್ತಾರೆ ("Ramesh owes 2400"). | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
+| `credit.panel.business.peopleHelp` | ಪ್ರತಿ ಸಾಲಿನಲ್ಲಿ ಒಬ್ಬರು: ಹೆಸರು, WhatsApp ಸಂಖ್ಯೆ, ಕೊಡಬೇಕಾದ ಮೊತ್ತ ರೂಪಾಯಿಯಲ್ಲಿ. ಉದಾಹರಣೆ: Ramesh, 98450 12345, 2400. ಬೇಕಿದ್ದರೆ, ನಾಲ್ಕನೇ ಮೌಲ್ಯ ಆ ವ್ಯಕ್ತಿಯ ಸ್ವಂತ ಸಾಲದ ಮಿತಿ. ಯಾರೂ ಇಲ್ಲದೆ ಶುರು ಮಾಡಲು ಖಾಲಿ ಬಿಡಿ; ಮಾಲೀಕರು ನಂತರ WhatsApp-ನಲ್ಲಿ ಸೇರಿಸುತ್ತಾರೆ ("Ramesh owes 2400"). | One person on each line: their name, their WhatsApp number, what they owe in rupees. Example: Ramesh, 98450 12345, 2400. A fourth value, if you want one, is that person's own credit limit. Leave it empty to start with nobody; the owner adds people later on WhatsApp ("Ramesh owes 2400"). |  |
 | `credit.panel.business.numbersNote` | ಸಂಖ್ಯೆಗಳು ಅಂಗಡಿಯ ಸರ್ವರ್‌ನಲ್ಲೇ ಇರುತ್ತವೆ. ಈಗ ಯಾರಿಗೂ ಏನೂ ಕಳುಹಿಸುವುದಿಲ್ಲ: ಮಾಲೀಕರು ಕೇಳಿ ಒತ್ತಿದಾಗ ಮಾತ್ರ ಪ್ರತಿಯೊಬ್ಬರಿಗೆ ಮೊದಲ ಸಂದೇಶ, ಅವರು ಒಪ್ಪಿದ ನಂತರವೇ ನೆನಪುಗಳು. | The numbers stay on the shop's server. Nothing is sent to anyone now: each person gets a first message only when the owner taps Ask, and reminders only after they say yes. |  |
 | `credit.panel.rules.every` | ನೆನಪು ಹೆಚ್ಚೆಂದರೆ ಪ್ರತಿ (ದಿನ) | A reminder at most every (days) |  |
 | `credit.panel.rules.everyHelp` | ಒಪ್ಪಿದವರಿಗೆ ಮಾತ್ರ, ಕೆಳಗಿನ ಗಂಟೆಗೆ, ಏನಾದರೂ ಬಾಕಿ ಇರುವವರೆಗೆ ನೆನಪುಗಳು ಹೋಗುತ್ತವೆ. | Reminders go only to people who said yes, at the hour below, while something is owed. |  |
@@ -1867,6 +1867,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.rules.most` | ಒಬ್ಬರಿಗೆ ಒಂದು ತಿಂಗಳಲ್ಲಿ ಹೆಚ್ಚೆಂದರೆ ನೆನಪುಗಳು | Most reminders to one person in a month |  |
 | `credit.panel.rules.maxPerPerson` | ಒಂದು ಖಾತೆಯಲ್ಲಿ ಹೆಚ್ಚೆಂದರೆ (₹) | Most one account may show (₹) |  |
 | `credit.panel.rules.maxPerPersonHelp` | ಪಾವತಿ ಲಿಂಕ್ ಎಂದಿಗೂ ಇದಕ್ಕಿಂತ ಹೆಚ್ಚಿರುವುದಿಲ್ಲ. ಇದು ಸಾಲ ಬರೆಯುವುದನ್ನು ತಡೆಯುವುದಿಲ್ಲ; ತಪ್ಪಾಗಿ ಟೈಪ್ ಮಾಡಿದ ಮೊತ್ತವನ್ನು ತಡೆಯುತ್ತದೆ. | A payment link is never for more. It does not stop the owner writing credit; it stops a mistyped amount. |  |
+| `credit.panel.rules.limit` | ಪ್ರತಿ ಗ್ರಾಹಕರ ಸಾಲದ ಮಿತಿ (₹, ಐಚ್ಛಿಕ) | Credit limit for each customer (₹, optional) |  |
+| `credit.panel.rules.limitHelp` | ಇದಕ್ಕಿಂತ ಹೆಚ್ಚಿನ ಹೊಸ ನಮೂದು, ನೀವು WhatsApp ನಲ್ಲಿ "ಆದರೂ ಸೇರಿಸಿ" ಒತ್ತುವವರೆಗೆ ಕಾಯುತ್ತದೆ. ಮಿತಿ ಬೇಡವಾದರೆ ಖಾಲಿ ಬಿಡಿ. ಒಬ್ಬರ ಸ್ವಂತ ಮಿತಿಯನ್ನು ಅವರ ಸಾಲಿನಲ್ಲಿ ನಾಲ್ಕನೇ ಮೌಲ್ಯವಾಗಿ ಬರೆಯಬಹುದು: Ramesh, 98450 12345, 2400, 3000. | Above this, a new entry waits until you tap "Add anyway" on WhatsApp. Leave it empty for no limit. One person's own limit can go as a fourth value on their line: Ramesh, 98450 12345, 2400, 3000. |  |
 | `credit.panel.rules.partAllowed` | ಗ್ರಾಹಕರು ಭಾಗ ಪಾವತಿಸಬಹುದು | Customers may pay part |  |
 | `credit.panel.rules.partMin` | ಕನಿಷ್ಠ ಭಾಗ (₹) | Least part payment (₹) |  |
 | `credit.panel.rules.refund` | ಏಜೆಂಟ್ ತಾನೇ ಕೇಳಬಹುದಾದ ರೀಫಂಡ್ (₹) | Refund the agent may ask for on its own (₹) |  |
@@ -1884,6 +1886,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `credit.panel.problems.maxBad` | ಒಂದು ಖಾತೆಯ ಮಿತಿ 1 ರಿಂದ 10,00,000 ಪೂರ್ಣ ರೂಪಾಯಿ ಇರಬೇಕು. | The most one account may show must be whole rupees from 1 to 10,00,000. |  |
 | `credit.panel.problems.partBad` | ಕನಿಷ್ಠ ಭಾಗ 0 ಕ್ಕಿಂತ ಹೆಚ್ಚು ಪೂರ್ಣ ರೂಪಾಯಿ ಇರಬೇಕು. | The least part payment must be whole rupees above 0. |  |
 | `credit.panel.problems.refundBad` | ರೀಫಂಡ್ ಮಿತಿ ಪೂರ್ಣ ರೂಪಾಯಿಯಲ್ಲಿ ಇರಬೇಕು. | The refund limit must be whole rupees. |  |
+| `credit.panel.problems.limitBad` | ಸಾಲದ ಮಿತಿ 0 ಕ್ಕಿಂತ ಹೆಚ್ಚು ಪೂರ್ಣ ರೂಪಾಯಿಯಲ್ಲಿ, ಒಂದು ಖಾತೆಯ ಮಿತಿಯವರೆಗೆ ಇರಬೇಕು, ಅಥವಾ ಖಾಲಿ ಬಿಡಿ. | The credit limit must be whole rupees above 0, at most the most one account may show, or empty. |  |
+| `credit.panel.problems.limitLine` | ಸಾಲು 2: ಸಾಲದ ಮಿತಿ (ನಾಲ್ಕನೇ ಮೌಲ್ಯ) 0 ಕ್ಕಿಂತ ಹೆಚ್ಚು ಪೂರ್ಣ ರೂಪಾಯಿಯಲ್ಲಿ, ಒಂದು ಖಾತೆಯ ಮಿತಿಯವರೆಗೆ ಇರಬೇಕು. | Line 2: the credit limit (the fourth value) must be whole rupees above 0, at most the most one account may show. |  |
 | `credit.owner.title` | ಸಾಲದ ಲೆಕ್ಕ | Credit book |  |
 | `credit.owner.note` | ಯಾರು ಎಷ್ಟು ಕೊಡಬೇಕು. ಈ ಪಟ್ಟಿಯನ್ನು ನೀವು ಮಾತ್ರ ನೋಡುತ್ತೀರಿ. ನೀವು ಕೇಳಿ ಒತ್ತುವವರೆಗೆ ಗ್ರಾಹಕರಿಗೆ ಏನೂ ಹೋಗುವುದಿಲ್ಲ, ಅವರು ಒಪ್ಪಿದ ನಂತರವೇ ನೆನಪುಗಳು ಶುರುವಾಗುತ್ತವೆ. | Who owes what. Only you see this list. Nothing goes to a customer until you tap Ask, and reminders start only after they say yes. |  |
 | `credit.owner.boxLabel` | ಲೆಕ್ಕದಲ್ಲಿ ಬರೆಯಿರಿ | Write in the book |  |

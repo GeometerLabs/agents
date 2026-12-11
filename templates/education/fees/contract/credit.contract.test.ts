@@ -177,6 +177,38 @@ describe("the owner's page, the limits and the numbers", () => {
   });
 });
 
+describe("the credit limit (E4, owner 11 Dec 2026)", () => {
+  contract("an entry above a customer's credit limit waits for the owner's Add anyway; the tap writes it once; a newer entry replaces the held one; the hard maximum still refuses", async () => {
+    const c = await creditShop({ settings: { creditBook: { limitInr: 5000 } } });
+    const tapAdd = (ref: string) => c.inbound(OWNER, "Add anyway", { reply: { id: `credit-add:${ref}`, kind: "button" } });
+    await c.inbound(OWNER, "Ramesh owes 2000");
+    assert.equal(lines(c, "credit_add", "confirmed").length, 4, "2,400 + 2,000 is within the 5,000 limit: written");
+    await c.inbound(OWNER, "Ramesh owes 1000");
+    const held = lines(c, "credit_add", "held_for_owner").at(-1)!;
+    assert.ok(held.decisions.some((d) => d.ruleId === "credit-limit" && d.verdict === "hold_for_owner"));
+    assert.equal(lines(c, "credit_add", "confirmed").length, 4, "5,400 is above the limit: nothing written yet");
+    assert.equal(sentOf(c, "owner_credit_over_limit", RAMESH).length, 1);
+    await tapAdd(held.refs.account);
+    const written = lines(c, "credit_add", "confirmed");
+    assert.equal(written.length, 5);
+    assert.equal(written.at(-1)!.refs.by, "owner_over_limit"); assert.equal(written.at(-1)!.refs.amountPaise, "100000");
+    await tapAdd(held.refs.account);
+    assert.equal(lines(c, "credit_add", "confirmed").length, 5, "a second tap writes nothing");
+    assert.equal(sentOf(c, "owner_credit_hold_gone", RAMESH).length, 1);
+    // Anil (600) twice above the limit: the newer entry replaces the held one, and the tap writes only that one
+    await c.inbound(OWNER, "Anil owes 6000");
+    await c.inbound(OWNER, "Anil owes 4500");
+    const anil = lines(c, "credit_add", "held_for_owner").at(-1)!;
+    await tapAdd(anil.refs.account);
+    assert.equal(lines(c, "credit_add", "confirmed").at(-1)!.refs.amountPaise, "450000");
+    assert.equal(lines(c, "credit_add", "confirmed").length, 6);
+    // above the most one account may show it is still refused, limit or not
+    await c.inbound(OWNER, "Ramesh owes 60000");
+    assert.equal(sentOf(c, "owner_credit_too_much", RAMESH).length, 1);
+    assert.deepEqual(toCustomer(c), [], "the limit tells only the owner");
+  });
+});
+
 describe("on the wire", () => {
   contract("the first question and the answers are an adult's about their own account, in their language; the pay link is the shop's UPI for exactly what is owed; nothing went before the tap", async () => {
     const c = await makeCentre({ mode: "guards", example: "credit" }); centres.push(c);

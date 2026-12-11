@@ -104,11 +104,13 @@ type rulesVectors struct {
 			Credit          *struct {
 				MaxPerPersonInr int64 `json:"maxPerPersonInr"`
 				RemindEveryDays int64 `json:"remindEveryDays"`
+				LimitInr        int64 `json:"limitInr"`
 				People          []struct {
 					Name      string `json:"name"`
 					Phone     string `json:"phone"`
 					AmountInr int64  `json:"amountInr"`
 					Language  string `json:"language"`
+					LimitInr  int64  `json:"limitInr"`
 				} `json:"people"`
 			} `json:"credit"`
 		} `json:"checked"`
@@ -291,10 +293,10 @@ func TestSettingsAreTheTypeScripts(t *testing.T) {
 			t.Errorf("%s: the credit book is there in one runtime only", c.Name)
 		} else if w.Credit != nil {
 			got := s.Credit
-			same := got.MaxPerPersonInr == w.Credit.MaxPerPersonInr && got.RemindEveryDays == w.Credit.RemindEveryDays && len(got.People) == len(w.Credit.People)
+			same := got.MaxPerPersonInr == w.Credit.MaxPerPersonInr && got.RemindEveryDays == w.Credit.RemindEveryDays && got.LimitInr == w.Credit.LimitInr && len(got.People) == len(w.Credit.People)
 			for i := 0; same && i < len(got.People); i++ {
 				p, x := got.People[i], w.Credit.People[i]
-				same = p.Name == x.Name && p.Phone == x.Phone && p.AmountInr == x.AmountInr && p.Language == x.Language
+				same = p.Name == x.Name && p.Phone == x.Phone && p.AmountInr == x.AmountInr && p.Language == x.Language && p.LimitInr == x.LimitInr
 			}
 			if !same {
 				t.Errorf("%s: the credit book differs: Go %+v, TypeScript %+v", c.Name, *got, *w.Credit)

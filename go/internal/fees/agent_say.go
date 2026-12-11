@@ -56,6 +56,8 @@ type sayOpts struct {
 	// the credit book (credit.go): the account's name when no fee gives it, the owner's list of who owes what (the `roster` literal), the most one account may show (`feeInr`)
 	creditName, roster string
 	feeInr             *int64
+	// E4: what the account would show if a held entry were written (`balanceInr` in owner_credit_over_limit; the limit itself goes as feeInr)
+	balanceInr *int64
 	// 25 Nov 2026: a fee named from another number (its reference, and who asked) and a UPI refund's payment (the day it was marked and the note it carried)
 	dueRef, askerPhone, upiNote string
 	paidAtMs                    *int64
@@ -266,6 +268,9 @@ func (a *Agent) factsFor(sa *messaging.SayArgs, lang string) *MessageFacts {
 		}
 		if x.o.feeInr != nil {
 			f.FeeInr = x.o.feeInr
+		}
+		if x.o.balanceInr != nil {
+			f.BalanceInr = x.o.balanceInr
 		}
 	}
 	return f

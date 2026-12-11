@@ -68,7 +68,7 @@ const classesFlat = (language: Language): Map<string, string> => flatWords({ cla
 });
 /** The credit book (24 Nov 2026): its phone form (words-credit.ts, ids "credit.panel.*") and its section of the owner's page (modules/channels/owner-credit.ts, ids "credit.owner.*"). */
 const creditFlat = (language: Language): Map<string, string> => flatWords({ credit: { panel: CREDIT_WORDS[language], owner: OWNER_CREDIT_WORDS[language] } }, {
-  "credit.panel.summary": [3, "₹10,850"], "credit.panel.problems.tooMany": [300], "credit.panel.problems.lineBad": [2], "credit.panel.problems.number": [2], "credit.panel.problems.amount": [2], "credit.panel.problems.twice": [2],
+  "credit.panel.summary": [3, "₹10,850"], "credit.panel.problems.tooMany": [300], "credit.panel.problems.lineBad": [2], "credit.panel.problems.number": [2], "credit.panel.problems.amount": [2], "credit.panel.problems.twice": [2], "credit.panel.problems.limitLine": [2],
 });
 /**
  * The first set-up question (17 Nov 2026; words-presets.ts and bundle/panel/presets/*.json): its words under "preset.words.*", then each trade's name under "preset.<id>.name" and each
