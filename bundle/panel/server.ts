@@ -31,8 +31,9 @@ import { loadPrivateKey } from "../../modules/report/sign.ts";
 import { kindFor } from "../lib/kinds.ts";
 import { monthRange } from "../../modules/report/months.ts";
 import { AccountError, createAccounts } from "./accounts.ts";
-import { checkTicket, createTicketLedger, readFleetIdentity } from "./fleet-signin.ts";
+import { checkTicket, createTicketLedger, parseImportedDraft, readFleetIdentity } from "./fleet-signin.ts";
 import type { Ticket } from "./fleet-signin.ts";
+import { MAX_SERVICES } from "../../templates/commerce/bookings/demo/personalise.ts";
 import type { Account, Role } from "./accounts.ts";
 import { casesOf, monthOf, monthlyFromExport, readExport } from "./activity.ts";
 import { ConfigError, DEFAULT_ACCOUNT_URL, isSecure, readPagesDomain, readServerModel, webhookUrlFor } from "./config.ts";
@@ -358,15 +359,37 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     const t = ticketOf(r.params[0]);
     if (!t.ok) return ticketRefused(r, t.why);
     const known = accounts.byFleetPartner(t.ticket.partner);
-    page(r, 200, signinPage(r.ctx(), { ticket: r.params[0], ...(known ? { returning: known.name } : {}), values: { name: "", company: "", language: r.lang } }));
+    const qs = new URL(r.req.url ?? "/", "http://x").searchParams;
+    const prefillName = (qs.get("name") ?? "").replace(/[\r\n\t]+/gu, " ").trim().slice(0, 80);
+    const qsLang = qs.get("lang") ?? "";
+    const prefillLang = (LANGUAGES as readonly string[]).includes(qsLang) ? qsLang : r.lang;
+    const go = qs.get("go") === "setup" ? ("setup" as const) : undefined;
+    const rawDraft = qs.get("draft") ?? undefined;
+    const imported = parseImportedDraft(rawDraft);
+    page(r, 200, signinPage(r.ctx(), {
+      ticket: r.params[0],
+      ...(known ? { returning: known.name } : {}),
+      values: { name: prefillName, company: "", language: prefillLang },
+      ...(go ? { go } : {}),
+      ...(imported && rawDraft ? { draft: { raw: rawDraft, name: imported.name } } : {}),
+    }));
   });
   on("POST", /^\/signin$/u, "public", (r) => {
     if (config.mode !== "hosted") return notFound(r);
     const f = r.form;
     const t = ticketOf((f.ticket ?? "").slice(0, 2048));
     if (!t.ok) return ticketRefused(r, t.why);
+    const go = f.go === "setup" ? ("setup" as const) : undefined;
+    const rawDraft = typeof f.draft === "string" && f.draft.length <= 4096 ? f.draft : undefined;
+    const imported = parseImportedDraft(rawDraft);
     const found = accounts.fromFleet(t.ticket.partner, { name: f.name ?? "", company: f.company ?? "", language: f.language ?? r.lang });
-    if (!found.ok) return page(r, 400, signinPage(r.ctx(), { ticket: f.ticket ?? "", error: r.ctx().w.join.problems[found.reason], values: { name: (f.name ?? "").slice(0, 80), company: (f.company ?? "").slice(0, 60), language: f.language ?? r.lang } }));
+    if (!found.ok) return page(r, 400, signinPage(r.ctx(), {
+      ticket: f.ticket ?? "",
+      error: r.ctx().w.join.problems[found.reason],
+      values: { name: (f.name ?? "").slice(0, 80), company: (f.company ?? "").slice(0, 60), language: f.language ?? r.lang },
+      ...(go ? { go } : {}),
+      ...(imported && rawDraft ? { draft: { raw: rawDraft, name: imported.name } } : {}),
+    }));
     if (!tickets.spend(t.ticket)) return ticketRefused(r, "gone");
     if (t.ticket.termsVersion === termsAcceptances.document.version && !termsAcceptances.hasAccepted(found.account.id)) {
       const rec = termsAcceptances.record({
@@ -380,7 +403,46 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
       log(`terms ${rec.terms_version} (${rec.terms_sha256.slice(0, 12)}) carried from geometer.dev for ${found.account.id}`);
     }
     log(`signed in with geometer.dev: ${found.account.id}${found.made ? ", its first visit" : ""}`);
-    redirect(r, "/shops", [sessions.issue(found.account.id, found.account.sessionVersion).setCookie]);
+    const sessionCookie = sessions.issue(found.account.id, found.account.sessionVersion).setCookie;
+    if (imported) {
+      const template = templates().find((tpl) => tpl.setup === "bookings");
+      if (template) {
+        const id = randomBytes(12).toString("hex");
+        const draft = newDraft(id, found.account.id, template, exampleOf(template), new Date(now()).toISOString());
+        draft.form.name = imported.name;
+        if (imported.language) {
+          draft.form.language = imported.language;
+          draft.primaryLanguage = imported.language;
+          draft.ownerLanguage = imported.language;
+        }
+        if (imported.services.length > 0) {
+          const rows = imported.services.slice(0, MAX_SERVICES).map((s) => ({
+            id: "",
+            name: s.name,
+            also: s.also,
+            price: String(s.price),
+            minutes: String(s.minutes),
+          }));
+          while (rows.length < MAX_SERVICES) rows.push({ id: "", name: "", also: "", price: "", minutes: "30" });
+          draft.form.services = rows;
+        }
+        if (imported.deposit !== undefined) draft.form.deposit = String(imported.deposit);
+        if (imported.opens && imported.closes) {
+          draft.form.opens = imported.opens;
+          draft.form.closes = imported.closes;
+        }
+        if (imported.days) draft.form.days = imported.days;
+        store.write(`drafts/${id}.json`, draft);
+        const nextPath = `/setup/${id}/1`;
+        const dest = needsTerms(found.account) ? `/setup/welcome?next=${encodeURIComponent(nextPath)}` : nextPath;
+        return redirect(r, dest, [sessionCookie]);
+      }
+    }
+    if (go === "setup") {
+      const dest = needsTerms(found.account) ? "/setup/welcome?next=%2Fsetup" : "/setup";
+      return redirect(r, dest, [sessionCookie]);
+    }
+    redirect(r, "/shops", [sessionCookie]);
   });
 
   // ---- a new passphrase from a reset link (both modes; made on the command line by whoever runs the server)

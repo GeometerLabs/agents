@@ -19,6 +19,9 @@ import { createHash, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { kidOf, keysFromHex, publicKeyFromRaw } from "../../modules/licence/token.ts";
+import { LANGUAGES } from "../../modules/language/languages.ts";
+import type { Language } from "../../modules/language/languages.ts";
+import { MAX_SERVICES } from "../../templates/commerce/bookings/demo/personalise.ts";
 import type { Store } from "./store.ts";
 
 export const TICKET_PREFIX = "gp1";
@@ -31,6 +34,92 @@ export const MAX_LIFE_S = 900;
 
 export type TicketProblem = "shape" | "not-set-up" | "unknown-key" | "signature" | "payload" | "audience" | "expired" | "early" | "too-long" | "used";
 export interface Ticket { partner: string; jti: string; exp: number; termsVersion?: string; termsAcceptedAt?: string }
+
+export interface ImportedDraftService { name: string; also: string; price: number; minutes: number }
+/** A saved shop draft carried from agents.geometer.dev/start across /signin/<ticket> to pre-fill Bookings setup. */
+export interface ImportedDraft {
+  name: string;
+  language?: Language;
+  services: ImportedDraftService[];
+  deposit?: number;
+  opens?: string;
+  closes?: string;
+  days?: boolean[];
+}
+
+const MAX_IMPORTED_DRAFT_CHARS = 4096;
+const DRAFT_CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/u;
+const cleanLine = (s: string, max: number) => s.replace(/[\r\n\t]+/gu, " ").trim().slice(0, max);
+
+/** Parse a base64url-encoded JSON shop draft from the /signin handoff query/form. Never throws; returns undefined when missing or malformed. */
+export function parseImportedDraft(raw: string | undefined): ImportedDraft | undefined {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_IMPORTED_DRAFT_CHARS) return undefined;
+  if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(raw)) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+  const obj = parsed as Record<string, unknown>;
+  if (typeof obj.name !== "string") return undefined;
+  const name = cleanLine(obj.name, 80);
+  if (name === "") return undefined;
+
+  let language: Language | undefined;
+  if (obj.language !== undefined) {
+    if (typeof obj.language !== "string") return undefined;
+    if ((LANGUAGES as readonly string[]).includes(obj.language)) language = obj.language as Language;
+  }
+
+  const services: ImportedDraftService[] = [];
+  if (obj.services !== undefined) {
+    if (!Array.isArray(obj.services)) return undefined;
+    for (const item of obj.services.slice(0, MAX_SERVICES)) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined;
+      const row = item as Record<string, unknown>;
+      if (typeof row.name !== "string") return undefined;
+      if (row.also !== undefined && typeof row.also !== "string") return undefined;
+      if (typeof row.price !== "number" || !Number.isSafeInteger(row.price) || row.price < 0 || row.price > 999_999_999) return undefined;
+      if (typeof row.minutes !== "number" || !Number.isSafeInteger(row.minutes) || row.minutes < 1 || row.minutes > 999) return undefined;
+      const sName = cleanLine(row.name, 80);
+      if (sName === "") continue;
+      const also = typeof row.also === "string" ? cleanLine(row.also, 200) : "";
+      services.push({ name: sName, also, price: row.price, minutes: row.minutes });
+    }
+  }
+
+  let deposit: number | undefined;
+  if (obj.deposit !== undefined) {
+    if (typeof obj.deposit !== "number" || !Number.isSafeInteger(obj.deposit) || obj.deposit < 0 || obj.deposit > 999_999_999) return undefined;
+    deposit = obj.deposit;
+  }
+
+  let opens: string | undefined;
+  let closes: string | undefined;
+  if (obj.opens !== undefined || obj.closes !== undefined) {
+    if (typeof obj.opens !== "string" || typeof obj.closes !== "string") return undefined;
+    if (!DRAFT_CLOCK.test(obj.opens) || !DRAFT_CLOCK.test(obj.closes) || obj.opens >= obj.closes) return undefined;
+    opens = obj.opens;
+    closes = obj.closes;
+  }
+
+  let days: boolean[] | undefined;
+  if (obj.days !== undefined) {
+    if (!Array.isArray(obj.days) || obj.days.length !== 7 || !obj.days.every((d): d is boolean => typeof d === "boolean")) return undefined;
+    days = [...obj.days];
+  }
+
+  return {
+    name,
+    ...(language ? { language } : {}),
+    services,
+    ...(deposit !== undefined ? { deposit } : {}),
+    ...(opens && closes ? { opens, closes } : {}),
+    ...(days ? { days } : {}),
+  };
+}
 
 /** What this server is to fleet, read from geometer.json when a ticket arrives (so a server paired after the panel started is seen): the pinned keys and its id. */
 export function readFleetIdentity(serverDir: string): { keys: Buffer[]; audience: string } | undefined {

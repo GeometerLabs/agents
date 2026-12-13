@@ -141,3 +141,8 @@ ul.moods img { width: 100%; max-width: 96px; height: auto; border-radius: 12px; 
 .activation-banner.live { background: var(--green-tint); border-color: var(--green); }
 .activation-banner.waiting, .activation-banner.attention { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber-ink); }
 .activation-banner.stopped { background: #fbe0e0; border-color: var(--bad); color: var(--bad); }
+
+/* Hosted-mode /login: keep the passphrase sign-in out of Local Operators' way while staying one tap away for server admins. */
+details.staff-login { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.staff-login summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+details.staff-login[open] .staff-login-body { margin-top: 10px; }

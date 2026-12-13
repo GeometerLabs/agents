@@ -80,6 +80,22 @@ const OWNER_OPTIONAL_NOTE: Record<Language, string> = {
   kn: "ವೆಬ್ + UPI ಮಾತ್ರ ಇರುವ ಅಂಗಡಿಗಳಿಗೆ ಇದು ಕಡ್ಡಾಯವಲ್ಲ (ಮುಂದಿನ ಹಂತದಲ್ಲಿ WhatsApp ಸಂಪರ್ಕಿಸಿದರೆ ಮಾತ್ರ ಅಗತ್ಯ).",
 };
 
+/** Summary label for the tucked-away passphrase sign-in form in hosted mode (server admins and invited accounts). */
+const STAFF_LOGIN_LABEL: Record<Language, string> = {
+  en: "Server admin sign-in",
+  hi: "सर्वर एडमिन साइन-इन",
+  ml: "സെർവർ അഡ്മിൻ സൈൻ-ഇൻ",
+  kn: "ಸರ್ವರ್ ಅಡ್ಮಿನ್ ಸೈನ್-ಇನ್",
+};
+
+/** Calm notice on /signin/<ticket> when a saved shop draft from agents.geometer.dev/start is ready to pre-fill setup. */
+const IMPORTED_DRAFT_NOTICE: Record<Language, (name: string) => string> = {
+  en: (name) => `Ready to set up ${name} — your saved details will be filled in.`,
+  hi: (name) => `${name} को सेटअप करने के लिए तैयार — आपका सहेजा गया विवरण पहले से भरा होगा।`,
+  ml: (name) => `${name} സെറ്റപ്പ് ചെയ്യാൻ തയ്യാറാണ് — നിങ്ങൾ സേവ് ചെയ്ത വിവരങ്ങൾ ഇതിൽ നിറച്ചിരിക്കും.`,
+  kn: (name) => `${name} ಸೆಟಪ್ ಮಾಡಲು ಸಿದ್ಧವಾಗಿದೆ — ನಿಮ್ಮ ಉಳಿಸಿದ ವಿವರಗಳನ್ನು ತುಂಬಲಾಗುತ್ತದೆ.`,
+};
+
 // The one page shell (head, nav, language switch, footer) every other page goes through, so the style, the escaping and the "no JavaScript needed" rule live in one place. `nav: false` is for signed-out pages.
 export function layout(c: Ctx, title: string, body: Raw, options: { nav?: boolean; refreshSeconds?: number } = {}): string {
   const showNav = options.nav !== false && c.who;
@@ -128,30 +144,48 @@ export const languageName = (l: Language): string => languageOptions().find((o) 
 // ---- sign in, invitations ---------------------------------------------------------------------------------------------------------------
 
 // Sign-in form, with the "ask for a new link" line under it. On Geometer's Operator server (`partnersUrl` given) a local Operator is sent to geometer.dev first,
-// where they open the panel with no passphrase (fleet-signin.ts); the passphrase form stays for anyone the server's owner invited.
+// where they open the panel with no passphrase (fleet-signin.ts); the passphrase form stays tucked away for server admins and anyone invited by hand.
 export function loginPage(c: Ctx, o: { error?: string; handle?: string; hostedNote: boolean; /** Hosted mode: the geometer.dev account page. */ partnersUrl?: string }): string {
   const w = c.w.login;
-  return layout(c, w.title, html`<h1>${w.title}</h1>
-${o.partnersUrl ? html`<div class="notice"><p>${w.partners}</p><p><a class="btn primary" href="${o.partnersUrl}">${w.partnersLink}</a></p></div>` : ""}
-${o.error ? html`<ul class="errors" role="alert"><li>${o.error}</li></ul>` : ""}
+  const passphraseForm = html`${o.error ? html`<ul class="errors" role="alert"><li>${o.error}</li></ul>` : ""}
 <form method="post" action="/login" autocomplete="off">${csrf(c)}
   <label class="field"><span>${w.handle}</span><input name="handle" value="${o.handle ?? ""}" autocomplete="username" autocapitalize="none" required></label>
   <label class="field"><span>${w.passphrase}</span><input name="passphrase" type="password" autocomplete="current-password" required></label>
   <button class="btn primary" type="submit">${w.button}</button>
 </form>
 <p class="note">${o.partnersUrl ? w.forgotHosted : w.forgot}</p>
-<p class="note">${w.byInvitation}</p>`, { nav: false });
+<p class="note">${w.byInvitation}</p>`;
+  if (o.partnersUrl) {
+    return layout(c, w.title, html`<h1>${w.title}</h1>
+<div class="notice"><p>${w.partners}</p><p><a class="btn primary" href="${o.partnersUrl}">${w.partnersLink}</a></p></div>
+<details class="staff-login"${o.error ? raw(" open") : ""}><summary>${STAFF_LOGIN_LABEL[c.lang]}</summary>
+<div class="staff-login-body">${passphraseForm}</div>
+</details>`, { nav: false });
+  }
+  return layout(c, w.title, html`<h1>${w.title}</h1>
+${passphraseForm}`, { nav: false });
 }
 
 // Where an Operator's geometer.dev link lands (fleet-signin.ts). Opening it uses nothing up; the button does. The first visit asks the name (and company and
 // language) the owner's monthly report will say; a returning Operator just presses the button.
-export function signinPage(c: Ctx, o: { ticket: string; returning?: string; error?: string; values: { name: string; company: string; language: string } }): string {
+export function signinPage(
+  c: Ctx,
+  o: {
+    ticket: string;
+    returning?: string;
+    error?: string;
+    values: { name: string; company: string; language: string };
+    go?: "setup";
+    draft?: { raw: string; name: string };
+  },
+): string {
   const w = c.w.signin;
   const j = c.w.join;
   return layout(c, w.title, html`<h1>${w.title}</h1>
 <p>${o.returning ? w.welcomeBack(o.returning) : w.intro}</p>
+${o.draft ? html`<div class="notice" role="status"><p>${IMPORTED_DRAFT_NOTICE[c.lang](o.draft.name)}</p></div>` : ""}
 ${o.error ? html`<ul class="errors" role="alert"><li>${o.error}</li></ul>` : ""}
-<form method="post" action="/signin" autocomplete="off">${csrf(c)}<input type="hidden" name="ticket" value="${o.ticket}">
+<form method="post" action="/signin" autocomplete="off">${csrf(c)}<input type="hidden" name="ticket" value="${o.ticket}">${o.go ? html`<input type="hidden" name="go" value="${o.go}">` : ""}${o.draft ? html`<input type="hidden" name="draft" value="${o.draft.raw}">` : ""}
 ${o.returning ? "" : html`  <label class="field"><span>${j.name}</span><input name="name" value="${o.values.name}" maxlength="80" required></label>
   <label class="field"><span>${j.company}</span><input name="company" value="${o.values.company}" maxlength="60"><p class="help">${j.companyHelp}</p></label>
   <label class="field"><span>${j.language}</span><select name="language">${languageOptions().map((l) => html`<option value="${l.code}" ${l.code === o.values.language ? raw("selected") : ""}>${l.label}</option>`)}</select></label>

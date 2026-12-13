@@ -41,7 +41,7 @@ export interface PanelConfig {
   approvalWaitHours?: number;
   /**
    * Hosted mode: the geometer.dev account page, where a local Operator opens this panel with their geometer.dev sign-in (fleet-signin.ts). The sign-in page links
-   * to it. PANEL_ACCOUNT_URL; left out: https://geometer.dev/account/. Not used on a builder's own server.
+   * to it. PANEL_ACCOUNT_URL; left out: https://agents.geometer.dev/account/. Not used on a builder's own server.
    */
   accountUrl?: string;
   staleMinutes: number;
@@ -107,11 +107,11 @@ export function readPagesDomain(serverDir: string): string | undefined {
 }
 
 /** Where an Operator opens this panel with their geometer.dev sign-in, unless PANEL_ACCOUNT_URL says otherwise. */
-export const DEFAULT_ACCOUNT_URL = "https://geometer.dev/account/";
+export const DEFAULT_ACCOUNT_URL = "https://agents.geometer.dev/account/";
 /** The geometer.dev account page a hosted panel sends Operators to: https only, or the default. */
 function accountUrlOf(v: string | undefined): string {
   if (v === undefined || v === "") return DEFAULT_ACCOUNT_URL;
-  if (!/^https:\/\/[^\s"<>]+$/u.test(v)) throw new ConfigError("PANEL_ACCOUNT_URL must be an https:// address, like https://geometer.dev/account/.");
+  if (!/^https:\/\/[^\s"<>]+$/u.test(v)) throw new ConfigError("PANEL_ACCOUNT_URL must be an https:// address, like https://agents.geometer.dev/account/.");
   return v;
 }
 

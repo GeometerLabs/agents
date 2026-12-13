@@ -11,8 +11,10 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WORDS } from "../languages.ts";
 import { ConfigError } from "../config.ts";
-import { checkTicket, MAX_LIFE_S, readFleetIdentity } from "../fleet-signin.ts";
-import { linkFleetPartner, listAccounts, makeResetLink, signOutAccount } from "../server.ts";
+import { checkTicket, MAX_LIFE_S, parseImportedDraft, readFleetIdentity } from "../fleet-signin.ts";
+import { SOFTWARE_TERMS_VERSION } from "../terms.ts";
+import { linkFleetPartner, listAccounts, makeResetLink, openStores, signOutAccount } from "../server.ts";
+import type { Draft } from "../setup.ts";
 import { NOW, PASS, boot, tokenOf } from "./helpers.ts";
 import type { Boot } from "./helpers.ts";
 
@@ -173,14 +175,175 @@ test("a builder's own server takes no geometer.dev ticket at all: its invitation
   } finally { await b.close(); }
 });
 
-test("on Geometer's Operator server the sign-in page sends Operators to geometer.dev and says how to get a new passphrase link", async () => {
+test("on Geometer's Operator server the sign-in page sends Operators to agents.geometer.dev and tucks passphrase sign-in into a collapsible details block", async () => {
   const b = await hosted();
   try {
-    const page = (await b.browser().get("/login")).plain;
-    assert.ok(page.includes(WORDS.en.login.partners) && page.includes('href="https://geometer.dev/account/"'));
+    const res = await b.browser().get("/login");
+    const page = res.plain;
+    assert.ok(page.includes(WORDS.en.login.partners) && page.includes('href="https://agents.geometer.dev/account/"'));
     assert.ok(page.includes(WORDS.en.login.forgotHosted) && page.includes("hello@geometer.dev"));
+    assert.ok(res.text.includes('<details class="staff-login"><summary>'), "passphrase form tucked inside closed details.staff-login");
+    assert.ok(!res.text.includes('<details class="staff-login" open>'), "closed by default when there is no error");
+    const detailsStart = res.text.indexOf('<details class="staff-login">');
+    const formStart = res.text.indexOf('<form method="post" action="/login"');
+    assert.ok(detailsStart !== -1 && formStart > detailsStart, "passphrase form sits inside details.staff-login");
+
+    // Failed admin passphrase login auto-opens details.staff-login
+    const login = b.browser();
+    const f = await login.get("/login");
+    const bad = await login.req("POST", "/login", { _csrf: tokenOf(f.text), handle: "nobody", passphrase: "wrong passphrase" });
+    assert.equal(bad.status, 401);
+    assert.ok(bad.text.includes('<details class="staff-login" open>'), "auto-opens on login error");
+
     const hindi = (await b.browser().get("/login", { "accept-language": "hi" })).plain;
     assert.ok(hindi.includes(WORDS.hi.login.partners) && hindi.includes(WORDS.hi.login.forgotHosted));
+  } finally { await b.close(); }
+});
+
+test("on a builder's own server /login keeps the passphrase form directly visible without details.staff-login", async () => {
+  const b = await boot();
+  try {
+    const res = await b.browser().get("/login");
+    assert.ok(!res.text.includes('<details class="staff-login"'), "own mode does not wrap login form in staff-login");
+    assert.ok(res.text.includes('<form method="post" action="/login"'));
+  } finally { await b.close(); }
+});
+
+test("parseImportedDraft accepts valid base64url shop drafts and rejects malformed or oversized inputs without throwing", () => {
+  const encode = (v: unknown) => Buffer.from(JSON.stringify(v), "utf8").toString("base64url");
+  const valid = {
+    name: "Glow Salon",
+    language: "hi",
+    services: [
+      { name: "Haircut", also: "cut, trim", price: 300, minutes: 30 },
+      { name: "Facial", price: 800, minutes: 45 },
+    ],
+    deposit: 150,
+    opens: "09:30",
+    closes: "20:00",
+    days: [false, true, true, true, true, true, true],
+  };
+  assert.deepEqual(parseImportedDraft(encode(valid)), {
+    name: "Glow Salon",
+    language: "hi",
+    services: [
+      { name: "Haircut", also: "cut, trim", price: 300, minutes: 30 },
+      { name: "Facial", also: "", price: 800, minutes: 45 },
+    ],
+    deposit: 150,
+    opens: "09:30",
+    closes: "20:00",
+    days: [false, true, true, true, true, true, true],
+  });
+  assert.equal(parseImportedDraft(undefined), undefined);
+  assert.equal(parseImportedDraft(""), undefined);
+  assert.equal(parseImportedDraft("not-json!!!"), undefined);
+  assert.equal(parseImportedDraft("A".repeat(4097)), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "   " })), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "Shop", opens: "20:00", closes: "09:00" })), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "Shop", opens: "25:00", closes: "23:00" })), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "Shop", days: [true, true] })), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "Shop", deposit: -5 })), undefined);
+  assert.equal(parseImportedDraft(encode({ name: "Shop", services: [{ name: "Cut", price: 100.5, minutes: 30 }] })), undefined);
+});
+
+test("/signin/<ticket> prefills name and lang, honours go=setup, and imports a saved draft into /setup/<id>/1", async () => {
+  const b = await hosted();
+  try {
+    // 1. name + lang prefill + go=setup (without carried terms -> /setup/welcome?next=%2Fsetup)
+    const t1 = ticket({ sub: "p-setupaaa11" });
+    const br1 = b.browser();
+    const p1 = await br1.get(`/signin/${t1}?name=${encodeURIComponent("Kiran Rao")}&lang=kn&go=setup`);
+    assert.equal(p1.status, 200);
+    assert.ok(p1.text.includes('name="name" value="Kiran Rao"'), "prefills name input");
+    assert.ok(p1.text.includes('<option value="kn" selected>'), "pre-selects lang");
+    assert.ok(p1.text.includes('<input type="hidden" name="go" value="setup">'), "carries go=setup hidden input");
+    const d1 = await br1.req("POST", "/signin", { _csrf: tokenOf(p1.text), ticket: t1, name: "Kiran Rao", company: "", language: "kn", go: "setup" });
+    assert.deepEqual([d1.status, d1.location], [303, "/setup/welcome?next=%2Fsetup"]);
+
+    // 2. go=setup with carried terms -> straight to /setup
+    const t2 = ticket({ sub: "p-setupbbb22", terms_version: SOFTWARE_TERMS_VERSION, terms_accepted_at: "2026-12-08T10:00:00Z" });
+    const br2 = b.browser();
+    const p2 = await br2.get(`/signin/${t2}?go=setup`);
+    assert.equal(p2.status, 200);
+    const d2 = await br2.req("POST", "/signin", { _csrf: tokenOf(p2.text), ticket: t2, name: "Anita", company: "", language: "en", go: "setup" });
+    assert.deepEqual([d2.status, d2.location], [303, "/setup"]);
+
+    // 3. Unknown go value is ignored -> /shops
+    const t3 = ticket({ sub: "p-setupccc33" });
+    const br3 = b.browser();
+    const p3 = await br3.get(`/signin/${t3}?go=evil`);
+    assert.ok(!p3.text.includes('name="go"'), "ignores unknown go values");
+    const d3 = await br3.req("POST", "/signin", { _csrf: tokenOf(p3.text), ticket: t3, name: "Ravi", company: "", language: "en", go: "evil" });
+    assert.deepEqual([d3.status, d3.location], [303, "/shops"]);
+
+    // 4. Valid draft with carried terms -> creates pre-filled draft and redirects straight to /setup/<id>/1
+    const rawDraft = Buffer.from(JSON.stringify({
+      name: "Meera Glow Salon",
+      language: "hi",
+      services: [
+        { name: "Haircut", also: "trim", price: 350, minutes: 30 },
+        { name: "Facial", price: 900, minutes: 45 },
+      ],
+      deposit: 150,
+      opens: "09:30",
+      closes: "20:30",
+      days: [false, true, true, true, true, true, true],
+    }), "utf8").toString("base64url");
+    const t4 = ticket({ sub: "p-draftaaa44", terms_version: SOFTWARE_TERMS_VERSION, terms_accepted_at: "2026-12-08T10:00:00Z" });
+    const br4 = b.browser();
+    const p4 = await br4.get(`/signin/${t4}?name=Meera&lang=hi&draft=${encodeURIComponent(rawDraft)}`);
+    assert.equal(p4.status, 200);
+    assert.ok(p4.plain.includes("Meera Glow Salon"), "notice names the imported shop");
+    assert.ok(p4.text.includes(`name="draft" value="${rawDraft}"`), "passes raw draft in hidden input");
+    assert.ok(p4.text.includes('name="name" value="Meera"'), "still prefills operator name on first visit");
+    const d4 = await br4.req("POST", "/signin", { _csrf: tokenOf(p4.text), ticket: t4, name: "Meera", company: "", language: "hi", draft: rawDraft });
+    assert.equal(d4.status, 303);
+    const m4 = /^\/setup\/([a-f0-9]{24})\/1$/u.exec(d4.location ?? "");
+    assert.ok(m4, `expected redirect to /setup/<id>/1, got ${d4.location}`);
+    const draftId = m4![1];
+    const step1 = await br4.get(`/setup/${draftId}/1`);
+    assert.equal(step1.status, 200);
+    assert.ok(step1.text.includes('value="Meera Glow Salon"'), "step 1 pre-filled with shop name");
+    assert.ok(step1.text.includes('value="Haircut"') && step1.text.includes('value="350"'), "step 1 pre-filled with first service");
+    assert.ok(step1.text.includes('value="Facial"') && step1.text.includes('value="900"'), "step 1 pre-filled with second service");
+    assert.ok(step1.text.includes('value="09:30"') && step1.text.includes('value="20:30"'), "step 1 pre-filled with hours");
+    const saved = openStores(b.config).store.read<Draft>(`drafts/${draftId}.json`);
+    assert.ok(saved, "draft saved in store");
+    assert.equal(saved!.form.deposit, "150");
+    assert.equal(saved!.form.language, "hi");
+    assert.equal(saved!.primaryLanguage, "hi");
+    assert.equal(saved!.ownerLanguage, "hi");
+    assert.deepEqual(saved!.form.days, [false, true, true, true, true, true, true]);
+
+    // 4b. Returning Operator with a draft: omits name/company/language inputs, keeps draft notice & hidden input, redirects to /setup/<id>/1
+    const t4b = ticket({ sub: "p-draftaaa44", terms_version: SOFTWARE_TERMS_VERSION, terms_accepted_at: "2026-12-08T10:00:00Z" });
+    const br4b = b.browser();
+    const p4b = await br4b.get(`/signin/${t4b}?draft=${encodeURIComponent(rawDraft)}`);
+    assert.equal(p4b.status, 200);
+    assert.ok(!p4b.text.includes('name="name"'), "returning Operator does not see name field");
+    assert.ok(p4b.plain.includes("Meera Glow Salon"), "returning Operator sees draft notice");
+    assert.ok(p4b.text.includes(`name="draft" value="${rawDraft}"`), "returning Operator keeps draft hidden input");
+    const d4b = await br4b.req("POST", "/signin", { _csrf: tokenOf(p4b.text), ticket: t4b, draft: rawDraft });
+    assert.equal(d4b.status, 303);
+    assert.match(d4b.location ?? "", /^\/setup\/[a-f0-9]{24}\/1$/u);
+
+    // 5. Valid draft WITHOUT carried terms -> redirects to /setup/welcome?next=%2Fsetup%2F<id>%2F1
+    const t5 = ticket({ sub: "p-draftbbb55" });
+    const br5 = b.browser();
+    const p5 = await br5.get(`/signin/${t5}?draft=${encodeURIComponent(rawDraft)}`);
+    const d5 = await br5.req("POST", "/signin", { _csrf: tokenOf(p5.text), ticket: t5, name: "Sita", company: "", language: "en", draft: rawDraft });
+    assert.equal(d5.status, 303);
+    assert.match(d5.location ?? "", /^\/setup\/welcome\?next=%2Fsetup%2F[a-f0-9]{24}%2F1$/u);
+
+    // 6. Malformed draft is ignored cleanly without error
+    const t6 = ticket({ sub: "p-draftccc66" });
+    const br6 = b.browser();
+    const p6 = await br6.get(`/signin/${t6}?draft=not-valid-base64!!!`);
+    assert.equal(p6.status, 200);
+    assert.ok(!p6.text.includes('name="draft"'), "malformed draft is not placed in hidden input");
+    const d6 = await br6.req("POST", "/signin", { _csrf: tokenOf(p6.text), ticket: t6, name: "Latha", company: "", language: "en", draft: "not-valid" });
+    assert.deepEqual([d6.status, d6.location], [303, "/shops"]);
   } finally { await b.close(); }
 });
 
