@@ -43,6 +43,7 @@ export function parseKeepRuleFlag(raw: string): KeepRuleSpec {
   const values: Record<string, unknown> = {};
   if (rest === "") return { id, values };
   // Split on commas not inside [...] or split key=val pairs cleanly
+  const receiptDraft: Record<string, unknown> = {};
   for (const part of rest.split(",")) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
@@ -50,12 +51,29 @@ export function parseKeepRuleFlag(raw: string): KeepRuleSpec {
     const v = part.slice(eq + 1).trim();
     if (k === "key_fields" || k === "scope") {
       values[k] = v === "" ? [] : v.split("+").map((x) => x.trim()).filter(Boolean);
-    } else if (k === "window_seconds") {
+    } else if (k === "window_seconds" || k === "key_lifetime_seconds") {
       values[k] = Number(v);
+    } else if (k === "retry_safe") {
+      values[k] = v === "true" ? true : v === "false" ? false : v;
+    } else if (k === "receipt_path" || k === "receipt_by_identity") {
+      receiptDraft.path = v;
+    } else if (k === "receipt_method") {
+      receiptDraft.method = v;
+    } else if (k === "receipt_match_fields") {
+      receiptDraft.match_fields = v === "" ? [] : v.split("+").map((x) => x.trim()).filter(Boolean);
+    } else if (k === "receipt_identity_field") {
+      receiptDraft.identity_field = v;
+    } else if (k === "receipt_identity_arg") {
+      receiptDraft.identity_arg = v;
+    } else if (k === "receipt_status_field") {
+      receiptDraft.status_field = v;
+    } else if (k === "receipt_confirmed" || k === "receipt_pending" || k === "receipt_failed") {
+      receiptDraft[k.slice("receipt_".length)] = v === "" ? [] : v.split("+").map((x) => x.trim()).filter(Boolean);
     } else {
       values[k] = v;
     }
   }
+  if (Object.keys(receiptDraft).length > 0) values.receipt = receiptDraft;
   return { id, values };
 }
 
@@ -94,6 +112,11 @@ export function buildValidatedAccept(o: BuildAcceptOptions): { accept: Record<st
         } else {
           entry[f.name] = val;
         }
+      }
+    }
+    if (s.kind === "at_most_once_effect") {
+      for (const extra of ["retry_safe", "key_lifetime_seconds", "receipt", "idempotency_header"]) {
+        if (extra in chosen && chosen[extra] !== undefined) entry[extra] = chosen[extra];
       }
     }
   }

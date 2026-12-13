@@ -15,8 +15,8 @@ import { parseArgs } from "node:util";
 import { compileSpec, findGuard, NO_GUARD_REASON, verifyBundle } from "./guard-binary.ts";
 import type { CompileSummary } from "./guard-binary.ts";
 import { guardToml } from "./guard-config.ts";
-import { UnreadableFile, parseOpenApi, readOpenApi, sha256, snake, words } from "./openapi-read.ts";
-import type { ApiOperation, ApiRead, Field } from "./openapi-read.ts";
+import { UnreadableFile, isMoneyName, isNestedStringMoney, parseOpenApi, readOpenApi, sha256, snake, words } from "./openapi-read.ts";
+import type { ApiOperation, ApiRead, Field, SecuritySchemeInfo } from "./openapi-read.ts";
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type Obj = Record<string, any>;
@@ -63,22 +63,17 @@ export interface Draft {
   routes: DraftRoute[];
   suggestions: Suggestion[];
   skipped: { where: string; why: string }[];
+  /** Detected OpenAPI `components.securitySchemes` (omitted when none are declared). */
+  security_schemes?: SecuritySchemeInfo[];
 }
 
 const DRAFT_STATUS = "A DRAFT for a person to review. It is not a Guard limits spec and Guard cannot load it. Nothing in it is in force until you keep parts of it in an accept file and build.";
 
-// Words that make a number a sum of money, and words that make a number something else.
-const MONEY = new Set(["amount", "price", "total", "sum", "fee", "cost", "cents", "paise", "balance", "credit", "debit", "payout", "refund", "charge", "tip", "discount", "subtotal", "budget", "deposit", "withdrawal"]);
-const NOT_MONEY = new Set(["count", "quantity", "qty", "limit", "offset", "page", "size", "days", "hours", "minutes", "seconds", "index", "number", "percent", "pct", "rate", "ratio", "version", "id"]);
 // Words in an operation's name or path that make a call consequential, and the ones that make it destructive.
 const CONSEQUENTIAL = new Set(["refund", "charge", "transfer", "delete", "cancel", "payout", "payment", "withdraw", "void", "capture", "debit", "credit", "remove", "terminate", "close"]);
 const DESTRUCTIVE = new Set(["delete", "remove", "transfer", "payout", "withdraw", "terminate"]);
 
 const tokens = (s: string) => snake(s).split("_").filter(Boolean);
-const isMoneyName = (name: string): boolean => {
-  const t = tokens(name).map((w) => (MONEY.has(w) || !w.endsWith("s") ? w : w.slice(0, -1)));
-  return t.some((w) => MONEY.has(w)) && !t.some((w) => NOT_MONEY.has(w));
-};
 const isIdName = (name: string): boolean => ["id", "ref", "reference", "key", "uuid"].includes(tokens(name).at(-1) ?? "");
 const literalWords = (path: string) => path.split("/").filter((s) => s && !s.startsWith("{")).flatMap(words);
 
@@ -86,8 +81,8 @@ function moneyFields(op: ApiOperation): Field[] {
   return op.fields.filter((f) => f.numeric && f.in !== "path" && isMoneyName(f.name));
 }
 
-/** A money field the API's schema types as a string, at the top of a JSON body (`"amount": "500"`). A number written inside quotes. Nested ones are not read (see Deferred.md). */
-const stringBodyMoney = (f: Field): boolean => f.in === "body" && f.type === "string" && !f.nested && isMoneyName(f.name);
+/** A money field the API's schema types as a string in a JSON body (`"amount": "500"` or nested `"amount": { "value": "500" }`). */
+const stringBodyMoney = (f: Field): boolean => f.in === "body" && f.type === "string" && (f.nested ? isNestedStringMoney(f.name) : isMoneyName(f.name));
 
 /** The money fields a bound can read: the numeric ones above, a money number in the path too, and a money string in the body. A path value or a string in the body is bounded only: this draft never holds or counts a call on it. */
 function boundFields(op: ApiOperation): Field[] {
@@ -233,7 +228,16 @@ export function makeDraft(read: ApiRead, o: { tool: string; fileSha256: string }
     });
     if (c.consequential) suggestions.push(...suggestionsFor(op, c.destructive));
   }
-  return { draft: 1, status: DRAFT_STATUS, source: { openapi: read.openapi, title: read.title, api_version: read.apiVersion, base_path: read.basePath, file_sha256: o.fileSha256 }, tool: o.tool, routes, suggestions, skipped: read.skipped };
+  return {
+    draft: 1,
+    status: DRAFT_STATUS,
+    source: { openapi: read.openapi, title: read.title, api_version: read.apiVersion, base_path: read.basePath, file_sha256: o.fileSha256 },
+    tool: o.tool,
+    routes,
+    suggestions,
+    skipped: read.skipped,
+    ...(read.securitySchemes && read.securitySchemes.length > 0 ? { security_schemes: read.securitySchemes } : {}),
+  };
 }
 
 export function draftFromText(text: string, o: { tool?: string; basePath?: string } = {}): Draft {
@@ -299,6 +303,94 @@ export interface Built {
   warnings: string[];
 }
 
+const HEADER_NAME = /^[A-Za-z0-9-]+$/u;
+
+export interface NormalizedReceipt {
+  v: 1;
+  by_identity: string;
+  by_id?: string;
+  identity_field: string;
+  identity_arg: string;
+  status_field?: string;
+  confirmed?: string[];
+  pending?: string[];
+  failed?: string[];
+  ambiguous?: string[];
+  page_cursor?: string;
+}
+
+function normalizeReceipt(id: string, raw: unknown, bad: (m: string) => void): NormalizedReceipt | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    bad(`${id}: "receipt" must be an object with path/by_identity and match_fields or identity_field/identity_arg.`);
+    return undefined;
+  }
+  const r = raw as Obj;
+  const allowed = new Set(["v", "method", "path", "by_identity", "by_id", "match_fields", "identity_field", "identity_arg", "status_field", "confirmed", "pending", "failed", "ambiguous", "page_cursor"]);
+  for (const k of Object.keys(r)) {
+    if (!allowed.has(k) && !k.startsWith("_")) bad(`${id}: receipt has unknown field "${k}".`);
+  }
+  if (r.v !== undefined && r.v !== 1) bad(`${id}: receipt.v must be 1.`);
+  if (r.method !== undefined) {
+    if (typeof r.method !== "string" || r.method.toUpperCase() !== "GET") {
+      bad(`${id}: receipt.method must be "GET" (receipt lookups must be read-only).`);
+    }
+  }
+  const byIdentity = r.by_identity ?? r.path;
+  if (typeof byIdentity !== "string" || !byIdentity.startsWith("/")) {
+    bad(`${id}: receipt path ("by_identity" or "path") must be a path template starting with "/".`);
+  }
+  if (r.by_id !== undefined && (typeof r.by_id !== "string" || !r.by_id.startsWith("/"))) {
+    bad(`${id}: receipt.by_id must be a path template starting with "/".`);
+  }
+  let matchFields: string[] | undefined;
+  if (r.match_fields !== undefined) {
+    if (!Array.isArray(r.match_fields) || r.match_fields.length === 0 || r.match_fields.some((x) => typeof x !== "string" || x.trim() === "")) {
+      bad(`${id}: receipt.match_fields must be a non-empty list of field names.`);
+    } else {
+      matchFields = r.match_fields as string[];
+    }
+  }
+  const identityField = typeof r.identity_field === "string" && r.identity_field.trim() !== "" ? r.identity_field : matchFields?.[0];
+  const identityArg = typeof r.identity_arg === "string" && r.identity_arg.trim() !== "" ? r.identity_arg : matchFields?.[0];
+  if (!identityField || !identityArg) {
+    bad(`${id}: receipt requires "match_fields" or both "identity_field" and "identity_arg".`);
+  }
+  const strList = (field: string): string[] | undefined => {
+    const val = r[field];
+    if (val === undefined) return undefined;
+    if (!Array.isArray(val) || val.some((x) => typeof x !== "string" || x.trim() === "")) {
+      bad(`${id}: receipt.${field} must be a list of non-empty strings.`);
+      return undefined;
+    }
+    return val as string[];
+  };
+  const confirmed = strList("confirmed");
+  const pending = strList("pending");
+  const failed = strList("failed");
+  const ambiguous = strList("ambiguous");
+  if (r.status_field !== undefined && (typeof r.status_field !== "string" || r.status_field.trim() === "")) {
+    bad(`${id}: receipt.status_field must be a non-empty string.`);
+  }
+  if (r.page_cursor !== undefined && (typeof r.page_cursor !== "string" || r.page_cursor.trim() === "")) {
+    bad(`${id}: receipt.page_cursor must be a non-empty string.`);
+  }
+  if (typeof byIdentity !== "string" || !byIdentity.startsWith("/") || !identityField || !identityArg) return undefined;
+  return {
+    v: 1,
+    by_identity: byIdentity,
+    ...(typeof r.by_id === "string" ? { by_id: r.by_id } : {}),
+    identity_field: identityField,
+    identity_arg: identityArg,
+    ...(typeof r.status_field === "string" ? { status_field: r.status_field } : {}),
+    ...(confirmed ? { confirmed } : {}),
+    ...(pending ? { pending } : {}),
+    ...(failed ? { failed } : {}),
+    ...(ambiguous ? { ambiguous } : {}),
+    ...(typeof r.page_cursor === "string" ? { page_cursor: r.page_cursor } : {}),
+  };
+}
+
 /** Turn what the reviewer kept into a Guard limits spec (schema 1). Every problem is collected, and nothing is built if there is one. */
 export function specFromAccept(draft: Draft, accept: unknown, draftSha256: string): Built {
   const problems: string[] = [];
@@ -322,15 +414,28 @@ export function specFromAccept(draft: Draft, accept: unknown, draftSha256: strin
   if (!Number.isInteger(version) || version < 1) bad('"version" must be a whole number, 1 or more. Raise it on every change.');
   if (a.approval_ttl_seconds !== undefined && (!Number.isInteger(a.approval_ttl_seconds) || a.approval_ttl_seconds < 60 || a.approval_ttl_seconds > 604_800)) bad('"approval_ttl_seconds" must be a whole number from 60 to 604800 (how long a held call waits for a person).');
 
-  // routes
+  // routes (boolean, or an object `{ keep: boolean, retry_safe?, key_lifetime_seconds?, idempotency_header?, receipt? }`)
   const routeByName = new Map(draft.routes.map((r) => [r.operation, r]));
   const keptRoutes = new Set<string>();
+  const routeIntentOverrides = new Map<string, Obj>();
   if (!a.routes || typeof a.routes !== "object" || Array.isArray(a.routes)) bad('"routes" must be an object of operation name to true or false.');
   else {
     for (const [k, v] of Object.entries(a.routes as Obj)) {
       if (!routeByName.has(k)) { bad(`"routes" names ${JSON.stringify(k)}, which is not in the draft.`); continue; }
-      if (typeof v !== "boolean") { bad(`The route ${k} must be true or false.`); continue; }
-      if (v) keptRoutes.add(k);
+      if (typeof v === "boolean") {
+        if (v) keptRoutes.add(k);
+      } else if (v && typeof v === "object" && !Array.isArray(v) && typeof (v as Obj).keep === "boolean") {
+        const rv = v as Obj;
+        const allowedRouteKeys = new Set(["keep", "retry_safe", "key_lifetime_seconds", "idempotency_header", "receipt"]);
+        for (const rk of Object.keys(rv)) if (!allowedRouteKeys.has(rk) && !rk.startsWith("_")) bad(`routes.${k}: "${rk}" is not a known route option.`);
+        if (rv.keep) {
+          keptRoutes.add(k);
+          routeIntentOverrides.set(k, rv);
+        }
+      } else {
+        bad(`The route ${k} must be true or false (or an object with "keep": true or false).`);
+        continue;
+      }
     }
   }
   if (keptRoutes.size === 0) bad("No route is kept. Set the calls the agent may make to true under \"routes\".");
@@ -345,7 +450,7 @@ export function specFromAccept(draft: Draft, accept: unknown, draftSha256: strin
       if (!s) { bad(`"suggestions" names ${JSON.stringify(id)}, which is not in the draft.`); continue; }
       if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof (raw as Obj).keep !== "boolean") { bad(`${id}: it must be an object with "keep": true or false.`); continue; }
       const v = raw as Obj;
-      const allowed = new Set(["keep", ...s.fill.map((f) => f.name)]);
+      const allowed = new Set(["keep", ...s.fill.map((f) => f.name), ...(s.kind === "at_most_once_effect" ? ["retry_safe", "key_lifetime_seconds", "receipt", "idempotency_header"] : [])]);
       for (const k of Object.keys(v)) if (!allowed.has(k) && !k.startsWith("_")) bad(`${id}: "${k}" is not one of its choices (${[...allowed].join(", ")}).`);
     }
     // in the draft's order, whatever order the accept file lists them in
@@ -386,12 +491,46 @@ export function specFromAccept(draft: Draft, accept: unknown, draftSha256: strin
     } else if (s.kind === "at_most_once_effect") {
       const raw = need(s.fill[0]!);
       const names = fieldNames(s.operation, true);
+      const routeExtra = routeIntentOverrides.get(s.operation);
+      const retrySafe = v.retry_safe !== undefined ? v.retry_safe : routeExtra?.retry_safe;
+      const keyLifetime = v.key_lifetime_seconds !== undefined ? v.key_lifetime_seconds : routeExtra?.key_lifetime_seconds;
+      const rawHeader = v.idempotency_header !== undefined ? v.idempotency_header : (routeExtra?.idempotency_header ?? s.idempotency_header);
+      const rawReceipt = v.receipt !== undefined ? v.receipt : routeExtra?.receipt;
+
+      let idempotencyHeader: string | undefined;
+      if (rawHeader !== undefined && rawHeader !== null && rawHeader !== "") {
+        if (typeof rawHeader !== "string" || !HEADER_NAME.test(rawHeader)) bad(`${s.id}: "idempotency_header" is ${JSON.stringify(rawHeader)}, which is not a valid HTTP header name.`);
+        else idempotencyHeader = rawHeader;
+      }
+      if (retrySafe !== undefined && typeof retrySafe !== "boolean") {
+        bad(`${s.id}: "retry_safe" must be true or false.`);
+      }
+      if (keyLifetime !== undefined && (!Number.isInteger(keyLifetime) || (keyLifetime as number) < 1)) {
+        bad(`${s.id}: "key_lifetime_seconds" must be a whole number above zero.`);
+      }
+      if ((retrySafe === true || keyLifetime !== undefined) && !idempotencyHeader) {
+        bad(`${s.id}: retry_safe and key_lifetime_seconds require an idempotency_header.`);
+      }
+      if (retrySafe === true && keyLifetime === undefined) {
+        warnings.push(`${s.id} sets retry_safe=true without key_lifetime_seconds; confirm how long the API keeps idempotency keys and set key_lifetime_seconds.`);
+      }
+      const receipt = normalizeReceipt(s.id, rawReceipt, bad);
+
       if (present(raw)) {
         if (!Array.isArray(raw) || raw.length === 0 || raw.some((k) => typeof k !== "string")) bad(`${s.id}: "key_fields" must be a list of field names.`);
         else {
           const missing = (raw as string[]).filter((k) => !names.has(k));
           if (missing.length > 0) bad(`${s.id}: key_fields names ${missing.map((m) => JSON.stringify(m)).join(", ")}, which ${route(s.operation).operation} does not carry. It carries: ${[...names].join(", ") || "nothing a rule can read"}.`);
-          else intents.push({ operation: s.operation, key_fields: raw, ...(s.idempotency_header ? { idempotency_header: s.idempotency_header, derive_key: true } : {}) });
+          else {
+            intents.push({
+              operation: s.operation,
+              key_fields: raw,
+              ...(idempotencyHeader ? { idempotency_header: idempotencyHeader, derive_key: true } : {}),
+              ...(retrySafe === true ? { retry_safe: true } : {}),
+              ...(typeof keyLifetime === "number" ? { key_lifetime_seconds: keyLifetime } : {}),
+              ...(receipt ? { receipt } : {}),
+            });
+          }
         }
       }
       rules.push({ id: s.id, kind: "at_most_once_effect", operation: s.operation });
@@ -431,6 +570,12 @@ export function specFromAccept(draft: Draft, accept: unknown, draftSha256: strin
       else if (!rules.some((r) => r.id === `${op}-forbidden`)) { rules.push({ id: `${op}-forbidden`, kind: "forbidden_call", operation: op }); keptIds.rules.push(`${op}-forbidden`); }
     }
   }
+  for (const [op, rv] of routeIntentOverrides) {
+    const hasIntentOption = rv.retry_safe !== undefined || rv.key_lifetime_seconds !== undefined || rv.receipt !== undefined || rv.idempotency_header !== undefined;
+    if (hasIntentOption && !rules.some((x) => x.operation === op && x.kind === "at_most_once_effect")) {
+      bad(`routes.${op}: retry_safe, key_lifetime_seconds, and receipt require keeping the ${op}-once (at_most_once_effect) rule.`);
+    }
+  }
   if (rules.length === 0) bad("No rule is kept. Guard will not run a bundle with no reviewed rule. Keep at least one suggestion (set \"keep\": true and fill its blanks).");
   for (const op of keptRoutes) {
     const r = route(op);
@@ -451,6 +596,197 @@ export function specFromAccept(draft: Draft, accept: unknown, draftSha256: strin
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
+// OpenAPI diff
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
+export interface DiffRouteChange {
+  operation: string;
+  method: string;
+  path: string;
+  consequential: boolean;
+  why?: string;
+}
+
+export interface DiffMoneyFieldChange {
+  operation: string;
+  method: string;
+  path: string;
+  field: string;
+  change: "added" | "removed" | "changed";
+  old?: { in: string; type: string; nested: boolean; encoding: "number" | "string" };
+  new?: { in: string; type: string; nested: boolean; encoding: "number" | "string" };
+}
+
+export interface DiffIdempotencyChange {
+  operation: string;
+  method: string;
+  path: string;
+  old_headers: string[];
+  new_headers: string[];
+}
+
+export interface OpenApiDiff {
+  old_title: string;
+  new_title: string;
+  old_draft_sha256: string;
+  new_draft_sha256: string;
+  draft_hash_invalidated: boolean;
+  accept_invalidated?: boolean;
+  consequential_drift: boolean;
+  added_routes: DiffRouteChange[];
+  added_consequential_routes: DiffRouteChange[];
+  removed_routes: DiffRouteChange[];
+  changed_money_fields: DiffMoneyFieldChange[];
+  changed_idempotency_headers: DiffIdempotencyChange[];
+  changed_security_schemes: { old: SecuritySchemeInfo[]; new: SecuritySchemeInfo[] } | null;
+}
+
+function moneyFieldSignature(op: ApiOperation): Map<string, { in: string; type: string; nested: boolean; encoding: "number" | "string" }> {
+  const m = new Map<string, { in: string; type: string; nested: boolean; encoding: "number" | "string" }>();
+  for (const f of boundFields(op)) {
+    m.set(f.name, { in: f.in, type: f.type, nested: f.nested, encoding: readAsText(f) ? "string" : "number" });
+  }
+  return m;
+}
+
+/** Compare two OpenAPI 3.x JSON/YAML texts and report consequential drift, money-field changes, idempotency-header changes, and draft hash invalidation. */
+export function diffOpenApi(
+  oldText: string,
+  newText: string,
+  o: { tool?: string; basePath?: string; accept?: unknown } = {},
+): OpenApiDiff {
+  const oldDoc = parseOpenApi(oldText);
+  const newDoc = parseOpenApi(newText);
+  const oldRead = readOpenApi(oldDoc, o.basePath !== undefined ? { basePath: o.basePath } : {});
+  const newRead = readOpenApi(newDoc, o.basePath !== undefined ? { basePath: o.basePath } : {});
+  const tool = o.tool ?? (oldRead.title.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "") || "api");
+  const oldDraft = makeDraft(oldRead, { tool, fileSha256: sha256(oldText) });
+  const newDraft = makeDraft(newRead, { tool, fileSha256: sha256(newText) });
+  const oldDraftSha = sha256(json(oldDraft));
+  const newDraftSha = sha256(json(newDraft));
+
+  const oldRouteMap = new Map(oldDraft.routes.map((r) => [`${r.method} ${r.path}`, r]));
+  const newRouteMap = new Map(newDraft.routes.map((r) => [`${r.method} ${r.path}`, r]));
+  const oldOpMap = new Map(oldRead.operations.map((op) => [`${op.method} ${op.path}`, op]));
+  const newOpMap = new Map(newRead.operations.map((op) => [`${op.method} ${op.path}`, op]));
+
+  const addedRoutes: DiffRouteChange[] = [];
+  for (const [k, r] of newRouteMap) {
+    if (!oldRouteMap.has(k)) {
+      addedRoutes.push({ operation: r.operation, method: r.method, path: r.path, consequential: r.consequential, why: r.why });
+    }
+  }
+  const addedConsequentialRoutes = addedRoutes.filter((r) => r.consequential);
+
+  const removedRoutes: DiffRouteChange[] = [];
+  for (const [k, r] of oldRouteMap) {
+    if (!newRouteMap.has(k)) {
+      removedRoutes.push({ operation: r.operation, method: r.method, path: r.path, consequential: r.consequential });
+    }
+  }
+
+  const changedMoneyFields: DiffMoneyFieldChange[] = [];
+  const changedIdempotencyHeaders: DiffIdempotencyChange[] = [];
+
+  for (const [k, oldOp] of oldOpMap) {
+    const newOp = newOpMap.get(k);
+    if (!newOp) continue;
+    const oldMoney = moneyFieldSignature(oldOp);
+    const newMoney = moneyFieldSignature(newOp);
+    const allFields = [...new Set([...oldMoney.keys(), ...newMoney.keys()])].sort();
+    for (const field of allFields) {
+      const a = oldMoney.get(field);
+      const b = newMoney.get(field);
+      if (!a && b) {
+        changedMoneyFields.push({ operation: newOp.operation, method: newOp.method, path: newOp.path, field, change: "added", new: b });
+      } else if (a && !b) {
+        changedMoneyFields.push({ operation: newOp.operation, method: newOp.method, path: newOp.path, field, change: "removed", old: a });
+      } else if (a && b && (a.in !== b.in || a.type !== b.type || a.nested !== b.nested || a.encoding !== b.encoding)) {
+        changedMoneyFields.push({ operation: newOp.operation, method: newOp.method, path: newOp.path, field, change: "changed", old: a, new: b });
+      }
+    }
+    const oldHdrs = [...oldOp.idempotencyHeaders].sort();
+    const newHdrs = [...newOp.idempotencyHeaders].sort();
+    if (JSON.stringify(oldHdrs) !== JSON.stringify(newHdrs)) {
+      changedIdempotencyHeaders.push({ operation: newOp.operation, method: newOp.method, path: newOp.path, old_headers: oldHdrs, new_headers: newHdrs });
+    }
+  }
+
+  const oldSec = oldRead.securitySchemes ?? [];
+  const newSec = newRead.securitySchemes ?? [];
+  const changedSecurity = JSON.stringify(oldSec) !== JSON.stringify(newSec) ? { old: oldSec, new: newSec } : null;
+
+  const draftHashInvalidated = oldDraftSha !== newDraftSha;
+  let acceptInvalidated: boolean | undefined;
+  if (o.accept && typeof o.accept === "object" && !Array.isArray(o.accept)) {
+    acceptInvalidated = (o.accept as Obj).draft_sha256 !== newDraftSha;
+  }
+
+  const consequentialDrift =
+    addedConsequentialRoutes.length > 0 ||
+    removedRoutes.length > 0 ||
+    changedMoneyFields.length > 0 ||
+    changedIdempotencyHeaders.length > 0;
+
+  return {
+    old_title: oldRead.title,
+    new_title: newRead.title,
+    old_draft_sha256: oldDraftSha,
+    new_draft_sha256: newDraftSha,
+    draft_hash_invalidated: draftHashInvalidated,
+    ...(acceptInvalidated !== undefined ? { accept_invalidated: acceptInvalidated } : {}),
+    consequential_drift: consequentialDrift,
+    added_routes: addedRoutes,
+    added_consequential_routes: addedConsequentialRoutes,
+    removed_routes: removedRoutes,
+    changed_money_fields: changedMoneyFields,
+    changed_idempotency_headers: changedIdempotencyHeaders,
+    changed_security_schemes: changedSecurity,
+  };
+}
+
+export function formatOpenApiDiff(d: OpenApiDiff): string {
+  const lines: string[] = [];
+  lines.push(`OpenAPI diff: ${d.old_title || "(old)"} -> ${d.new_title || "(new)"}`);
+  lines.push(`Consequential drift: ${d.consequential_drift ? "YES (re-review required)" : "NO"}`);
+  lines.push(`Draft hash invalidated: ${d.draft_hash_invalidated ? `YES (${d.old_draft_sha256} -> ${d.new_draft_sha256})` : "NO"}`);
+  if (d.accept_invalidated !== undefined) {
+    lines.push(`Existing accept.json invalidated: ${d.accept_invalidated ? "YES (re-run draft and review)" : "NO"}`);
+  }
+  if (d.added_consequential_routes.length > 0) {
+    lines.push(`Added consequential routes (${d.added_consequential_routes.length}):`);
+    for (const r of d.added_consequential_routes) lines.push(`  + ${r.method} ${r.path} (${r.operation}) — ${r.why ?? "consequential"}`);
+  }
+  const nonConseqAdded = d.added_routes.filter((r) => !r.consequential);
+  if (nonConseqAdded.length > 0) {
+    lines.push(`Added non-consequential routes (${nonConseqAdded.length}):`);
+    for (const r of nonConseqAdded) lines.push(`  + ${r.method} ${r.path} (${r.operation})`);
+  }
+  if (d.removed_routes.length > 0) {
+    lines.push(`Removed routes (${d.removed_routes.length}):`);
+    for (const r of d.removed_routes) lines.push(`  - ${r.method} ${r.path} (${r.operation})${r.consequential ? " [consequential]" : ""}`);
+  }
+  if (d.changed_money_fields.length > 0) {
+    lines.push(`Changed money fields (${d.changed_money_fields.length}):`);
+    for (const c of d.changed_money_fields) {
+      const from = c.old ? `${c.old.in}:${c.old.type}(encoding=${c.old.encoding})` : "none";
+      const to = c.new ? `${c.new.in}:${c.new.type}(encoding=${c.new.encoding})` : "none";
+      lines.push(`  ~ ${c.method} ${c.path} (${c.operation}) field "${c.field}": ${from} -> ${to}`);
+    }
+  }
+  if (d.changed_idempotency_headers.length > 0) {
+    lines.push(`Changed idempotency headers (${d.changed_idempotency_headers.length}):`);
+    for (const h of d.changed_idempotency_headers) {
+      lines.push(`  ~ ${h.method} ${h.path} (${h.operation}): [${h.old_headers.join(", ")}] -> [${h.new_headers.join(", ")}]`);
+    }
+  }
+  if (d.changed_security_schemes) {
+    lines.push(`Security schemes changed: [${d.changed_security_schemes.old.map((s) => `${s.name}:${s.type}`).join(", ")}] -> [${d.changed_security_schemes.new.map((s) => `${s.name}:${s.type}`).join(", ")}]`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
 // The command line
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -462,12 +798,14 @@ const USAGE = `Usage:
   node companies/accept-draft.ts --draft draft.json --out accept.json --tenant T --reviewed-by ID --keep-route ... --keep-rule ... [--interactive]
   node companies/openapi-to-spec.ts build --draft draft.json --accept accept.json --out spec.json [--bundle bundle.json]
         [--guard-toml guard.toml --upstream host:443 [--listen 127.0.0.1:8080] [--agent-id NAME] [--plain-http] [--force]] [--no-compile]
+  node companies/openapi-to-spec.ts diff <old-openapi> <new-openapi> [--accept accept.json] [--tool NAME] [--base-path /v1] [--json]
   node companies/approvals-inbox.ts --guard-url http://127.0.0.1:9090 [--listen 127.0.0.1:8787]
 
   draft   reads the API (JSON or YAML) and writes a DRAFT with suggested rules (not a Guard spec), plus a template for your accept file.
   build   writes a Guard limits spec from the parts you kept, compiles it with geo-guard, and verifies the result.
+  diff    compares two OpenAPI 3.x specs and exits 2 if consequential drift is detected (0 otherwise).
 
-Exit codes: 0 done; 1 refused (the accept file, or Guard's compiler); 2 used wrongly or no accept file; 3 the spec was written but not compiled (no geo-guard found).`;
+Exit codes: 0 done; 1 refused (the accept file, or Guard's compiler); 2 used wrongly, no accept file, or consequential diff drift; 3 the spec was written but not compiled (no geo-guard found).`;
 
 function writeAtomic(path: string, text: string) {
   mkdirSync(dirname(path), { recursive: true });
@@ -499,6 +837,7 @@ export function main(argv: string[], io: Io = stdio): number {
     const [command, ...rest] = argv;
     if (command === "draft") return runDraft(rest, io);
     if (command === "build") return runBuild(rest, io);
+    if (command === "diff") return runDiff(rest, io);
     io.err(USAGE);
     return 2;
   } catch (e) {
@@ -506,6 +845,35 @@ export function main(argv: string[], io: Io = stdio): number {
     if (e instanceof UsageError || e instanceof UnreadableFile) { io.err(e.message); return 2; }
     throw e;
   }
+}
+
+function runDiff(args: string[], io: Io): number {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      json: { type: "boolean" },
+      accept: { type: "string" },
+      tool: { type: "string" },
+      "base-path": { type: "string" },
+    },
+  });
+  if (positionals.length !== 2) { io.err(USAGE); return 2; }
+  const oldText = readText(positionals[0]!, "the old OpenAPI file");
+  const newText = readText(positionals[1]!, "the new OpenAPI file");
+  let accept: unknown;
+  if (values.accept) {
+    const acceptText = readText(values.accept, "the accept file");
+    try { accept = JSON.parse(acceptText); } catch { throw new UsageError(`${values.accept} is not JSON.`); }
+  }
+  const diff = diffOpenApi(oldText, newText, {
+    ...(values.tool ? { tool: values.tool } : {}),
+    ...(values["base-path"] !== undefined ? { basePath: values["base-path"] } : {}),
+    ...(accept !== undefined ? { accept } : {}),
+  });
+  if (values.json) io.out(json(diff).trimEnd());
+  else io.out(formatOpenApiDiff(diff).trimEnd());
+  return diff.consequential_drift ? 2 : 0;
 }
 
 function runDraft(args: string[], io: Io): number {
@@ -564,7 +932,7 @@ function runBuild(args: string[], io: Io): number {
     config = resolve(values["guard-toml"]);
     if (existsSync(config) && !values.force) throw new UsageError(`${config} exists; it may hold your real credentials' hashes. Not overwritten (use --force to replace it).`);
     const approvalOperations = [...new Set((built.spec.rules as Obj[]).filter((r) => r.kind === "call_bound_approval").map((r) => r.operation as string))];
-    writeAtomic(config, guardToml({ tenant: built.spec.tenant, tool: built.spec.tool, deployment: built.spec.name, upstream: values.upstream, tls: !values["plain-http"], bundleDigest: c.summary.digest, agents: [{ id: values["agent-id"] ?? "agent", sha256: "0".repeat(64) }], approvalOperations, ...(values.listen ? { paths: { listen: values.listen } } : {}) }));
+    writeAtomic(config, guardToml({ tenant: built.spec.tenant, tool: built.spec.tool, deployment: built.spec.name, upstream: values.upstream, tls: !values["plain-http"], bundleDigest: c.summary.digest, agents: [{ id: values["agent-id"] ?? "agent", sha256: "0".repeat(64) }], approvalOperations, ...(draft.security_schemes ? { securitySchemes: draft.security_schemes } : {}), ...(values.listen ? { paths: { listen: values.listen } } : {}) }));
     io.out(`Wrote a starter guard.toml:  ${config}  (credential hashes are all zeros: put real ones in, see README)`);
   }
   const v = verifyBundle(bin, bundle, config);

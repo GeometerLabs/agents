@@ -7,10 +7,19 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { CONTAINER_PATHS, guardToml } from "../guard-config.ts";
+import { parseYaml } from "../yaml.ts";
 
 const DEPLOY = join(import.meta.dirname!, "..", "deploy");
 const file = (name: string) => join(DEPLOY, name);
 const text = (name: string) => readFileSync(file(name), "utf8");
+
+/** Parse a multi-document Kubernetes YAML manifest using the native zero-dep parser (runs without Ruby). */
+const parseYamlStream = (name: string): any[] =>
+  text(name)
+    .split(/^---\s*$/mu)
+    .map((chunk) => chunk.trim())
+    .filter((chunk) => chunk !== "" && chunk.split(/\r?\n/u).some((l) => l.trim() !== "" && !l.trim().startsWith("#")))
+    .map((chunk) => parseYaml(chunk));
 
 const works = (cmd: string, args: string[]) => { try { return spawnSync(cmd, args, { stdio: "ignore" }).status === 0; } catch { return false; } };
 const skipWithoutDocker: string | false = works("docker", ["compose", "version"]) ? false : "docker compose was not found on this computer";
@@ -137,4 +146,117 @@ test("no deploy file holds a key, a token or a real credential hash", () => {
     assert.doesNotMatch(t, /gg_[0-9a-f]{32}/u, name);
     assert.doesNotMatch(t, /(?<![0-9a-f])(?!0{64})[0-9a-f]{64}(?![0-9a-f])/u, `${name} holds something that looks like a hash`);
   }
+});
+
+test("kubernetes-gateway.yaml implements ADR-0052 HA shared gateway with Postgres secret env, PDB, probes, hardened securityContext, separate Services, and strict NetworkPolicies", () => {
+  const docs = parseYamlStream("kubernetes-gateway.yaml");
+  assert.deepEqual(
+    docs.map((d) => d.kind),
+    ["Deployment", "PodDisruptionBudget", "Service", "Service", "NetworkPolicy", "NetworkPolicy"],
+  );
+
+  const [deployment, pdb, proxySvc, adminSvc, gatewayPolicy, agentsPolicy] = docs;
+  assert.equal(deployment.metadata.name, "guard-gateway");
+  assert.equal(deployment.spec.replicas, 2);
+  assert.equal(deployment.spec.strategy.type, "RollingUpdate");
+  assert.equal(deployment.spec.strategy.rollingUpdate.maxUnavailable, 0);
+
+  const pod = deployment.spec.template.spec;
+  assert.equal(pod.automountServiceAccountToken, false);
+  assert.equal(pod.securityContext.runAsNonRoot, true);
+  assert.equal(pod.securityContext.runAsUser, 65532);
+  assert.equal(pod.containers.length, 1);
+
+  const guard = pod.containers[0];
+  assert.equal(guard.name, "guard");
+  assert.deepEqual(guard.args, ["run", "--config", "/etc/geo-guard/guard.toml"]);
+  assert.equal(guard.securityContext.readOnlyRootFilesystem, true);
+  assert.equal(guard.securityContext.allowPrivilegeEscalation, false);
+  assert.equal(guard.securityContext.runAsUser, 65532);
+  assert.deepEqual(guard.securityContext.capabilities.drop, ["ALL"]);
+
+  // PostgreSQL store via secret env
+  const dbEnv = guard.env.find((e: any) => e.name === "DATABASE_URL");
+  assert.equal(dbEnv.valueFrom.secretKeyRef.name, "guard-postgres");
+  assert.equal(dbEnv.valueFrom.secretKeyRef.key, "database_url");
+
+  // Probes on health port
+  const healthPort = guard.ports.find((p: any) => p.name === "health");
+  assert.equal(healthPort.containerPort, port(CONTAINER_PATHS.healthListen));
+  assert.equal(guard.readinessProbe.httpGet.path, "/readyz");
+  assert.equal(guard.readinessProbe.httpGet.port, "health");
+  assert.equal(guard.livenessProbe.httpGet.path, "/healthz");
+  assert.equal(guard.livenessProbe.httpGet.port, "health");
+
+  // PodDisruptionBudget
+  assert.equal(pdb.spec.minAvailable, 1);
+  assert.deepEqual(pdb.spec.selector.matchLabels, { "app.kubernetes.io/name": "guard-gateway" });
+
+  // Separate proxy (8080) and admin (8082) Services
+  assert.equal(proxySvc.metadata.name, "guard-proxy");
+  assert.equal(proxySvc.spec.ports.length, 1);
+  assert.equal(proxySvc.spec.ports[0].port, port(CONTAINER_PATHS.listen));
+  assert.equal(adminSvc.metadata.name, "guard-admin");
+  assert.equal(adminSvc.spec.ports.length, 1);
+  assert.equal(adminSvc.spec.ports[0].port, port(CONTAINER_PATHS.adminListen));
+
+  // Strict NetworkPolicies: agents reach proxy (8080) + DNS only, never admin (8082)
+  assert.deepEqual(agentsPolicy.spec.podSelector.matchLabels, { "geo-guard/agent": "true" });
+  assert.deepEqual(agentsPolicy.spec.policyTypes, ["Egress"]);
+  assert.equal(agentsPolicy.spec.egress.length, 2);
+  assert.deepEqual(agentsPolicy.spec.egress[0].ports, [{ port: port(CONTAINER_PATHS.listen), protocol: "TCP" }]);
+  assert.ok(!JSON.stringify(agentsPolicy.spec.egress).includes(String(port(CONTAINER_PATHS.adminListen))));
+
+  // Gateway ingress restricts port 8082 strictly to admin-client pods (never agent pods)
+  const adminIngress = gatewayPolicy.spec.ingress.find((rule: any) =>
+    (rule.ports ?? []).some((p: any) => p.port === port(CONTAINER_PATHS.adminListen)),
+  );
+  assert.deepEqual(adminIngress.from[0].podSelector.matchLabels, { "geo-guard/admin-client": "true" });
+});
+
+test("kubernetes-backup-cronjob.yaml extracts only evidence-pack.json and anchor.json from shared backup PVC and verifies with geo-verify", () => {
+  const docs = parseYamlStream("kubernetes-backup-cronjob.yaml");
+  assert.deepEqual(
+    docs.map((d) => d.kind),
+    ["PersistentVolumeClaim", "PersistentVolumeClaim", "CronJob"],
+  );
+
+  const [exportPvc, reviewPvc, cron] = docs;
+  assert.equal(exportPvc.metadata.name, "guard-backup-export");
+  assert.equal(reviewPvc.metadata.name, "guard-reviewer-archive");
+  assert.equal(cron.metadata.name, "guard-evidence-backup");
+  assert.equal(cron.spec.concurrencyPolicy, "Forbid");
+
+  const podTemplate = cron.spec.jobTemplate.spec.template;
+  assert.equal(podTemplate.metadata.labels["geo-guard/admin-client"], "true");
+
+  const pod = podTemplate.spec;
+  assert.equal(pod.automountServiceAccountToken, false);
+  assert.equal(pod.securityContext.runAsNonRoot, true);
+  assert.equal(pod.securityContext.runAsUser, 65532);
+
+  // InitContainer invokes /admin/backup, mounts /backups read-only, copies ONLY evidence-pack.json + anchor.json
+  const extractor = pod.initContainers[0];
+  assert.equal(extractor.name, "extract-evidence");
+  assert.equal(extractor.securityContext.readOnlyRootFilesystem, true);
+  assert.equal(extractor.securityContext.allowPrivilegeEscalation, false);
+  const backupsMount = extractor.volumeMounts.find((m: any) => m.name === "guard-export");
+  assert.equal(backupsMount.mountPath, "/backups");
+  assert.equal(backupsMount.readOnly, true);
+  const extractScript = extractor.command.join("\n");
+  assert.match(extractScript, /\/admin\/backup/u);
+  assert.match(extractScript, /evidence-pack\.json/u);
+  assert.match(extractScript, /anchor\.json/u);
+  assert.doesNotMatch(extractScript, /cp\s+[^\n]*state\.db/u);
+  assert.doesNotMatch(extractScript, /cp\s+-r\s+\/backups/u);
+
+  // Main container runs geo-verify on extracted pack + anchor
+  const verifier = pod.containers[0];
+  assert.equal(verifier.name, "verify-evidence");
+  assert.equal(verifier.securityContext.readOnlyRootFilesystem, true);
+  assert.equal(verifier.securityContext.allowPrivilegeEscalation, false);
+  const verifyScript = verifier.command.join("\n");
+  assert.match(verifyScript, /geo-verify/u);
+  assert.match(verifyScript, /evidence-pack\.json/u);
+  assert.match(verifyScript, /--anchor/u);
 });

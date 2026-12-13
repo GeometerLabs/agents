@@ -150,11 +150,96 @@ export function summaryText(lines: RecordLine[], o: { approvals: Obj[]; intents:
 
 const sha256 = (data: string) => createHash("sha256").update(data).digest("hex");
 
-async function ask(admin: string, token: string, method: string, path: string, body?: unknown): Promise<Obj> {
-  const r = await fetch(`${admin}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+async function ask(admin: string, token: string, method: string, path: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<any> {
+  const r = await fetchImpl(`${admin}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const text = await r.text();
   if (!r.ok) throw new Error(`Guard answered ${r.status} to ${method} ${path}: ${text.slice(0, 200)}`);
-  return JSON.parse(text) as Obj;
+  return JSON.parse(text);
+}
+
+export interface FetchDecisionsResult {
+  decisions: Obj[];
+  /** True when Guard returned pagination metadata (`has_more` / `next_after_seq`). */
+  paginated: boolean;
+  /** True when pagination hit maxPages or a repeated cursor before `has_more` became false. */
+  truncated: boolean;
+  pages: number;
+  lastAfterSeq?: number | string;
+}
+
+/**
+ * Fetch decisions from Guard's `/admin/decisions`, following `?after_seq=<n>&limit=500` pagination loops
+ * when `has_more` / `next_after_seq` is present, while staying backward-compatible with older Guards that
+ * return a flat array or `{ decisions: [...] }` without `has_more`.
+ */
+export async function fetchAllDecisions(
+  admin: string,
+  token: string,
+  o: { limit?: number; afterSeq?: number | string; maxPages?: number; fetchImpl?: typeof fetch } = {},
+): Promise<FetchDecisionsResult> {
+  const limit = o.limit ?? WINDOW;
+  const maxPages = o.maxPages ?? 10_000;
+  const fetchImpl = o.fetchImpl ?? fetch;
+
+  const decisions: Obj[] = [];
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  let cursor: number | string | undefined = o.afterSeq;
+  let paginated = false;
+  let truncated = false;
+  let pages = 0;
+  let lastAfterSeq: number | string | undefined;
+
+  while (true) {
+    if (pages >= maxPages) {
+      truncated = true;
+      break;
+    }
+    const qs = cursor !== undefined ? `?after_seq=${encodeURIComponent(String(cursor))}&limit=${limit}` : `?limit=${limit}`;
+    const resp = await ask(admin, token, "GET", `/admin/decisions${qs}`, undefined, fetchImpl);
+    pages++;
+
+    let page: Obj[];
+    let hasMore = false;
+    let nextAfterSeq: number | string | undefined;
+
+    if (Array.isArray(resp)) {
+      page = resp as Obj[];
+    } else if (resp && typeof resp === "object") {
+      page = Array.isArray(resp.decisions) ? (resp.decisions as Obj[]) : [];
+      if (typeof resp.has_more === "boolean" || resp.next_after_seq !== undefined) paginated = true;
+      hasMore = resp.has_more === true;
+      if (resp.next_after_seq !== undefined && resp.next_after_seq !== null && resp.next_after_seq !== "") {
+        nextAfterSeq = resp.next_after_seq as number | string;
+      }
+    } else {
+      page = [];
+    }
+
+    let added = 0;
+    for (const d of page) {
+      const id = d && typeof d === "object" && d.id !== undefined ? String(d.id) : undefined;
+      if (id !== undefined) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      decisions.push(d);
+      added++;
+    }
+
+    if (nextAfterSeq !== undefined) lastAfterSeq = nextAfterSeq;
+    if (!hasMore || nextAfterSeq === undefined) break;
+
+    const cursorKey = String(nextAfterSeq);
+    if (seenCursors.has(cursorKey) || (added === 0 && page.length === 0)) {
+      truncated = true;
+      break;
+    }
+    seenCursors.add(cursorKey);
+    cursor = nextAfterSeq;
+  }
+
+  return { decisions, paginated, truncated, pages, ...(lastAfterSeq !== undefined ? { lastAfterSeq } : {}) };
 }
 
 /** The only two files of Guard's backup that go to reviewers. The rest (state.db, evidence/keys) never leaves the server admin. */
@@ -172,15 +257,20 @@ export interface ExportOptions {
   stamp?: string;
   /** Makes the export incremental: a file that keeps where the last run got to (see the top of this file). Written last, only when the export succeeded. */
   stateFile?: string;
+  /** Optional custom fetch implementation (for unit tests without sockets). */
+  fetchImpl?: typeof fetch;
 }
 
-export async function exportRecord(o: ExportOptions): Promise<{ files: string[]; lines: number; windowFull: boolean; gap?: Gap; backup?: { guardPath: string; readPath: string } }> {
+export async function exportRecord(o: ExportOptions): Promise<{ files: string[]; lines: number; windowFull: boolean; pages?: number; gap?: Gap; backup?: { guardPath: string; readPath: string } }> {
   // an export is kept, not overwritten: its anchor is what a later pack is checked against
   if (existsSync(o.out) && readdirSync(o.out).length > 0) throw new Error(`${o.out} is not empty. Each export goes in a new folder (a dated name works), because the anchor in an old export is what a later one is checked against.`);
-  const decisions = ((await ask(o.admin, o.token, "GET", `/admin/decisions?limit=${WINDOW}`)).decisions ?? []) as Obj[];
-  const approvals = ((await ask(o.admin, o.token, "GET", "/admin/approvals")).approvals ?? []) as Obj[];
-  const intents = ((await ask(o.admin, o.token, "GET", "/admin/intents")).intents ?? []) as Obj[];
-  const w = windowOf(decisions);
+  const fetchImpl = o.fetchImpl ?? fetch;
+  const fetched = await fetchAllDecisions(o.admin, o.token, { limit: WINDOW, fetchImpl });
+  const decisions = fetched.decisions;
+  const approvals = ((await ask(o.admin, o.token, "GET", "/admin/approvals", undefined, fetchImpl)).approvals ?? []) as Obj[];
+  const intents = ((await ask(o.admin, o.token, "GET", "/admin/intents", undefined, fetchImpl)).intents ?? []) as Obj[];
+  const rawWindow = windowOf(decisions);
+  const w = fetched.paginated ? { ...rawWindow, full: fetched.truncated } : rawWindow;
   const windowFull = w.full;
   const state = o.stateFile ? readState(o.stateFile) : undefined;
   const read = state ? readWindow(state.mark, w, "Guard") : undefined;
@@ -192,7 +282,7 @@ export async function exportRecord(o: ExportOptions): Promise<{ files: string[];
   if (o.backupDir) {
     const name = `backup-${o.stamp ?? new Date().toISOString().replace(/[:.]/gu, "-")}`;
     backup = { guardPath: posix.join(o.backupDir, name), readPath: join(o.backupReadDir ?? o.backupDir, name) };
-    await ask(o.admin, o.token, "POST", "/admin/backup", { to: backup.guardPath });
+    await ask(o.admin, o.token, "POST", "/admin/backup", { to: backup.guardPath }, fetchImpl);
     const missing = REVIEWER_FILES.filter((f) => !existsSync(join(backup!.readPath, f)));
     if (missing.length > 0) throw new Error(`Guard wrote its backup to ${backup.guardPath}, but this process cannot read ${missing.join(" and ")} at ${backup.readPath}. Give this process a (read-only) mount of the same folder and pass it as --backup-read-dir.`);
     mkdirSync(join(o.out, "evidence"), { recursive: true });
@@ -216,7 +306,7 @@ export async function exportRecord(o: ExportOptions): Promise<{ files: string[];
     writeFileSync(tmp, `${JSON.stringify({ ...next, seq: next.seq + lines.length }, null, 2)}\n`);
     renameSync(tmp, o.stateFile);
   }
-  return { files: [...Object.keys(files), "manifest.json"], lines: lines.length, windowFull, ...(gap ? { gap } : {}), ...(backup ? { backup } : {}) };
+  return { files: [...Object.keys(files), "manifest.json"], lines: lines.length, windowFull, pages: fetched.pages, ...(gap ? { gap } : {}), ...(backup ? { backup } : {}) };
 }
 
 if (import.meta.main) {

@@ -40,6 +40,16 @@ export interface ApiOperation {
 
 export interface Skipped { where: string; why: string }
 
+export interface SecuritySchemeInfo {
+  name: string;
+  type: string;
+  in?: string;
+  headerName?: string;
+  scheme?: string;
+  tokenUrl?: string;
+  flows?: string[];
+}
+
 export interface ApiRead {
   openapi: string;
   title: string;
@@ -47,6 +57,8 @@ export interface ApiRead {
   basePath: string;
   operations: ApiOperation[];
   skipped: Skipped[];
+  /** Detected `components.securitySchemes` entries (omitted when the OpenAPI file declares none). */
+  securitySchemes?: SecuritySchemeInfo[];
 }
 
 /** A file this tool cannot read at all, said so the person running it can act. */
@@ -165,6 +177,64 @@ function schemaProps(schema: any, deref: (n: any) => any, path: Set<object> = ne
 
 const NUMERIC = new Set(["integer", "number"]);
 
+// Words that make a field look like a sum of money, and words that disqualify it.
+export const MONEY_WORDS = new Set(["amount", "price", "total", "sum", "fee", "cost", "cents", "paise", "balance", "credit", "debit", "payout", "refund", "charge", "tip", "discount", "subtotal", "budget", "deposit", "withdrawal"]);
+export const NOT_MONEY_WORDS = new Set(["count", "quantity", "qty", "limit", "offset", "page", "size", "days", "hours", "minutes", "seconds", "index", "number", "percent", "pct", "rate", "ratio", "version", "id"]);
+const VALUE_LEAVES = new Set(["value", "val", "raw", "minor", "major"]);
+
+const tokensOf = (s: string): string[] => snake(s).split("_").filter(Boolean);
+
+export const isMoneyName = (name: string): boolean => {
+  const t = tokensOf(name).map((w) => (MONEY_WORDS.has(w) || !w.endsWith("s") ? w : w.slice(0, -1)));
+  return t.some((w) => MONEY_WORDS.has(w)) && !t.some((w) => NOT_MONEY_WORDS.has(w));
+};
+
+/** Nested string body fields whose dotted path looks like a monetary value (`amount.value`, `total.amount`, etc., excluding metadata like `amount.currency`). */
+export const isNestedStringMoney = (fullName: string): boolean => {
+  const parts = fullName.split(".");
+  if (parts.length < 2) return false;
+  const leaf = parts.at(-1)!;
+  const parents = parts.slice(0, -1);
+  if (tokensOf(fullName).some((w) => NOT_MONEY_WORDS.has(w))) return false;
+  if (isMoneyName(leaf)) return true;
+  const leafTokens = tokensOf(leaf);
+  return leafTokens.length > 0 && leafTokens.every((w) => VALUE_LEAVES.has(w)) && parents.some((p) => isMoneyName(p));
+};
+
+function readSecuritySchemes(doc: Obj, deref: (n: any) => any): SecuritySchemeInfo[] {
+  const rawSchemes = isObj(doc.components) && isObj(doc.components.securitySchemes) ? doc.components.securitySchemes : undefined;
+  if (!rawSchemes) return [];
+  const out: SecuritySchemeInfo[] = [];
+  for (const [name, raw] of Object.entries(rawSchemes)) {
+    const s = deref(raw);
+    if (!isObj(s) || typeof s.type !== "string") continue;
+    if (s.type === "apiKey") {
+      const location = typeof s.in === "string" ? s.in : undefined;
+      const headerName = location === "header" && typeof s.name === "string" ? s.name : undefined;
+      out.push({ name, type: "apiKey", ...(location ? { in: location } : {}), ...(headerName ? { headerName } : {}) });
+    } else if (s.type === "http") {
+      const scheme = typeof s.scheme === "string" ? s.scheme.toLowerCase() : undefined;
+      out.push({ name, type: "http", ...(scheme ? { scheme } : {}), headerName: "Authorization" });
+    } else if (s.type === "oauth2") {
+      const flowsObj = isObj(s.flows) ? s.flows : {};
+      const flows = Object.keys(flowsObj);
+      const preferred = ["clientCredentials", "authorizationCode", "password", ...flows];
+      let tokenUrl: string | undefined;
+      for (const f of preferred) {
+        const flow = flowsObj[f];
+        if (isObj(flow) && typeof flow.tokenUrl === "string" && flow.tokenUrl.length > 0) {
+          tokenUrl = flow.tokenUrl;
+          break;
+        }
+      }
+      out.push({ name, type: "oauth2", headerName: "Authorization", ...(flows.length > 0 ? { flows } : {}), ...(tokenUrl ? { tokenUrl } : {}) });
+    } else {
+      out.push({ name, type: s.type });
+    }
+  }
+  return out;
+}
+
 function bodyFields(schema: any, deref: (n: any) => any): Field[] {
   const fields: Field[] = [];
   // `inside` holds the objects we are already inside, so an object that contains itself is walked once
@@ -176,8 +246,9 @@ function bodyFields(schema: any, deref: (n: any) => any): Field[] {
       const type = typeOf(s);
       const full = `${prefix}${name}`;
       const nested = prefix !== "";
-      // a nested field that is not a number is left out: no rule can read it
-      if (!nested || NUMERIC.has(type)) {
+      // keep top-level fields, nested numeric fields, and nested string fields whose name looks like money (`amount.value`, `total.amount`)
+      const keepNestedString = nested && type === "string" && isNestedStringMoney(full);
+      if (!nested || NUMERIC.has(type) || keepNestedString) {
         fields.push({ name: full, in: "body", type, required: !nested && required.has(name), numeric: NUMERIC.has(type), nested, ...(typeof s.minimum === "number" ? { minimum: s.minimum } : {}), ...(typeof s.maximum === "number" ? { maximum: s.maximum } : {}) });
       }
       if (type === "object" && depth < 3 && !inside.has(s)) walk(s, `${full}.`, depth + 1, new Set(inside).add(s));
@@ -254,7 +325,8 @@ export function readOpenApi(doc: Obj, o: { basePath?: string } = {}): ApiRead {
     used.add(unique);
     operations.push({ ...f, operation: unique });
   }
+  const securitySchemes = readSecuritySchemes(doc, deref);
   for (const why of problems) skipped.push({ where: "$ref", why });
   const info = isObj(doc.info) ? doc.info : {};
-  return { openapi: doc.openapi, title: typeof info.title === "string" ? info.title : "", apiVersion: typeof info.version === "string" ? info.version : "", basePath: base, operations, skipped };
+  return { openapi: doc.openapi, title: typeof info.title === "string" ? info.title : "", apiVersion: typeof info.version === "string" ? info.version : "", basePath: base, operations, skipped, ...(securitySchemes.length > 0 ? { securitySchemes } : {}) };
 }

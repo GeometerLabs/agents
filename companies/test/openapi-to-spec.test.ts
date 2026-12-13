@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileSpec, verifyBundle } from "../guard-binary.ts";
-import { Refusal, acceptTemplate, draftFromText, main, specFromAccept } from "../openapi-to-spec.ts";
+import { guardToml } from "../guard-config.ts";
+import { buildValidatedAccept, parseKeepRuleFlag } from "../accept-draft.ts";
+import { Refusal, acceptTemplate, diffOpenApi, draftFromText, main, specFromAccept } from "../openapi-to-spec.ts";
 import type { Draft } from "../openapi-to-spec.ts";
 import { sha256 } from "../openapi-read.ts";
 import { GUARD, captureIo, exampleFile, exampleJson, exampleText, skipWithoutGuard, tempDir, textMoneyApi, textMoneySpec } from "./helpers.ts";
@@ -316,4 +318,221 @@ test("when Guard's compiler refuses the spec, the lines come back as they are, t
   assert.match(io.text(), /Guard's compiler refused the spec/u);
   assert.match(io.text(), /refused: /u);
   assert.equal(existsSync(join(dir, "bundle.json")), false);
+});
+
+// ---- Deliverable 1 upgrades: nested string money, securitySchemes, receipt/retry_safe, diff -----------------------------------------------
+
+test("nested string money fields (amount.value, total.amount) get string-encoded bounds and classify the route as consequential", () => {
+  const api = JSON.stringify({
+    openapi: "3.1.0",
+    info: { title: "Nested String Money API", version: "1.0" },
+    paths: {
+      "/v1/settlements": {
+        post: {
+          operationId: "submitSettlement",
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    settlement_id: { type: "string" },
+                    amount: { type: "object", properties: { value: { type: "string" }, currency: { type: "string" } } },
+                    total: { type: "object", properties: { amount: { type: "string" } } },
+                  },
+                },
+              },
+            },
+          },
+          responses: { "201": { description: "ok" } },
+        },
+      },
+    },
+  });
+  const d = draftFromText(api, { tool: "settlements" });
+  assert.equal(d.routes[0]!.consequential, true);
+  const amountBound = d.suggestions.find((s) => s.id === "submit_settlement-amount-value-bound");
+  const totalBound = d.suggestions.find((s) => s.id === "submit_settlement-total-amount-bound");
+  assert.ok(amountBound);
+  assert.equal(amountBound.encoding, "string");
+  assert.match(amountBound.review, /inside an object/u);
+  assert.ok(totalBound);
+  assert.equal(totalBound.encoding, "string");
+  // Neither nested string money field produces an approval or spend suggestion
+  assert.equal(d.suggestions.some((s) => s.kind === "call_bound_approval" || s.kind === "spend"), false);
+
+  const sha = sha256(`${JSON.stringify(d, null, 2)}\n`);
+  const a = acceptTemplate(d, sha);
+  a.tenant = "acme";
+  a.reviewed_by = "alex.reviewer";
+  a.routes.submit_settlement = true;
+  Object.assign(a.suggestions["submit_settlement-amount-value-bound"], { keep: true, min: "1.00", max: "5000.00" });
+  const built = specFromAccept(d, a, sha);
+  assert.deepEqual(built.spec.rules[0], {
+    id: "submit_settlement-amount-value-bound",
+    kind: "argument_bound",
+    operation: "submit_settlement",
+    field: "amount.value",
+    min: "1.00",
+    max: "5000.00",
+    encoding: "string",
+  });
+});
+
+test("securitySchemes wire custom apiKey header name and OAuth2 refresher hints into guardToml", () => {
+  const api = JSON.stringify({
+    openapi: "3.0.3",
+    info: { title: "Secured API", version: "1" },
+    paths: { "/v1/refunds": { post: { operationId: "createRefund", responses: { "201": { description: "ok" } } } } },
+    components: {
+      securitySchemes: {
+        KeyHeader: { type: "apiKey", in: "header", name: "X-Company-Key" },
+        OAuth: { type: "oauth2", flows: { clientCredentials: { tokenUrl: "https://idp.example.test/token", scopes: {} } } },
+      },
+    },
+  });
+  const d = draftFromText(api, { tool: "secured" });
+  assert.equal(d.security_schemes?.length, 2);
+  const toml = guardToml({
+    tenant: "acme",
+    tool: "secured",
+    deployment: "acme-secured",
+    upstream: "api.example.test:443",
+    tls: true,
+    agents: [{ id: "bot", sha256: "0".repeat(64) }],
+    securitySchemes: d.security_schemes,
+  });
+  assert.match(toml, /X-Company-Key = "\$\{file:\/run\/secrets\/api_authorization\}"/u);
+  assert.match(toml, /oauth-refresher\.ts/u);
+  assert.match(toml, /https:\/\/idp\.example\.test\/token/u);
+});
+
+test("receipt lookup, retry_safe, and key_lifetime_seconds emit valid Guard intents and refuse invalid configurations", () => {
+  const d = draft();
+  const sha = sha256(draftText());
+
+  // 1. Shorthand receipt + retry_safe + key_lifetime_seconds on suggestion
+  const a1 = accept();
+  a1.suggestions["create_refund-once"].retry_safe = true;
+  a1.suggestions["create_refund-once"].key_lifetime_seconds = 86400;
+  a1.suggestions["create_refund-once"].receipt = {
+    method: "GET",
+    path: "/v1/charges/{charge_id}/refunds",
+    match_fields: ["charge_id"],
+    status_field: "status",
+    confirmed: ["succeeded"],
+    pending: ["pending"],
+  };
+  const built1 = specFromAccept(d, a1, sha);
+  assert.deepEqual(built1.spec.intents[0], {
+    operation: "create_refund",
+    key_fields: ["charge_id"],
+    idempotency_header: "Idempotency-Key",
+    derive_key: true,
+    retry_safe: true,
+    key_lifetime_seconds: 86400,
+    receipt: {
+      v: 1,
+      by_identity: "/v1/charges/{charge_id}/refunds",
+      identity_field: "charge_id",
+      identity_arg: "charge_id",
+      status_field: "status",
+      confirmed: ["succeeded"],
+      pending: ["pending"],
+    },
+  });
+
+  // 2. Per-route object config on routes.create_refund also works
+  const a2 = accept();
+  a2.routes.create_refund = {
+    keep: true,
+    retry_safe: true,
+    key_lifetime_seconds: 3600,
+    receipt: { v: 1, by_identity: "/v1/charges/{charge_id}/refunds", identity_field: "charge_id", identity_arg: "charge_id" },
+  };
+  const built2 = specFromAccept(d, a2, sha);
+  assert.equal(built2.spec.intents[0].retry_safe, true);
+  assert.equal(built2.spec.intents[0].key_lifetime_seconds, 3600);
+  assert.equal(built2.spec.intents[0].receipt.by_identity, "/v1/charges/{charge_id}/refunds");
+
+  // 3. accept-draft flag parser supports retry_safe, key_lifetime_seconds, and receipt_* flags
+  const parsed = parseKeepRuleFlag("create_refund-once:key_fields=charge_id,retry_safe=true,key_lifetime_seconds=43200,receipt_method=GET,receipt_path=/v1/charges/{charge_id}/refunds,receipt_match_fields=charge_id");
+  const validated = buildValidatedAccept({
+    draft: d,
+    draftSha256: sha,
+    tenant: "brightside",
+    reviewedBy: "priya.nair",
+    keepRoutes: ["create_refund"],
+    keepRules: [parsed],
+  });
+  const built3 = specFromAccept(d, validated.accept, sha);
+  assert.equal(built3.spec.intents[0].retry_safe, true);
+  assert.equal(built3.spec.intents[0].key_lifetime_seconds, 43200);
+  assert.equal(built3.spec.intents[0].receipt.by_identity, "/v1/charges/{charge_id}/refunds");
+
+  // 4. Invalid receipt method, missing idempotency_header with retry_safe, or zero lifetime are refused
+  has(refusal((x) => { x.suggestions["create_refund-once"].receipt = { method: "POST", path: "/v1/r", match_fields: ["charge_id"] }; }), /must be "GET"/u);
+  has(refusal((x) => { x.suggestions["create_refund-once"].key_lifetime_seconds = 0; }), /whole number above zero/u);
+  has(refusal((x) => {
+    x.suggestions["cancel_refund-once"].keep = true;
+    x.suggestions["cancel_refund-once"].key_fields = ["refund_id"];
+    x.suggestions["cancel_refund-once"].retry_safe = true;
+  }), /require an idempotency_header/u);
+});
+
+test("openapi-to-spec diff detects consequential drift, money type/encoding changes, idempotency changes, and draft hash invalidation", () => {
+  const baseText = exampleText("refunds-api.openapi.json");
+  const baseObj = JSON.parse(baseText);
+
+  // Non-consequential change (only description + new GET route) -> exit 0, no consequential drift
+  const benignObj = structuredClone(baseObj);
+  benignObj.info.description = "Updated description";
+  benignObj.paths["/v1/health"] = { get: { operationId: "getHealth", responses: { "200": { description: "ok" } } } };
+  const benignDiff = diffOpenApi(baseText, JSON.stringify(benignObj), { tool: "refunds", accept: accept() });
+  assert.equal(benignDiff.consequential_drift, false);
+  assert.equal(benignDiff.added_routes.length, 1);
+  assert.equal(benignDiff.added_consequential_routes.length, 0);
+  assert.equal(benignDiff.draft_hash_invalidated, true);
+  assert.equal(benignDiff.accept_invalidated, true);
+
+  // Consequential drift: add POST /v1/payouts, remove DELETE /v1/customers/{customer_id}, change refund amount integer -> string, remove Idempotency-Key
+  const driftObj = structuredClone(baseObj);
+  driftObj.paths["/v1/payouts"] = {
+    post: {
+      operationId: "createPayout",
+      requestBody: { content: { "application/json": { schema: { type: "object", properties: { amount: { type: "integer" } } } } } },
+      responses: { "201": { description: "ok" } },
+    },
+  };
+  delete driftObj.paths["/v1/customers/{customer_id}"].delete;
+  driftObj.components.schemas.NewRefund.properties.amount = { type: "string" };
+  driftObj.paths["/v1/refunds"].post.parameters = [];
+
+  const dir = tempDir();
+  const oldPath = join(dir, "old.json");
+  const benignPath = join(dir, "benign.json");
+  const driftPath = join(dir, "drift.json");
+  const acceptPath = join(dir, "accept.json");
+  writeFileSync(oldPath, baseText);
+  writeFileSync(benignPath, JSON.stringify(benignObj));
+  writeFileSync(driftPath, JSON.stringify(driftObj));
+  copyFileSync(exampleFile("accept.json"), acceptPath);
+
+  const okIo = captureIo();
+  assert.equal(main(["diff", oldPath, benignPath, "--tool", "refunds", "--accept", acceptPath], okIo), 0);
+  assert.match(okIo.text(), /Consequential drift: NO/u);
+
+  const driftIo = captureIo();
+  assert.equal(main(["diff", oldPath, driftPath, "--tool", "refunds", "--accept", acceptPath, "--json"], driftIo), 2);
+  const parsed = JSON.parse(driftIo.out_.join("\n"));
+  assert.equal(parsed.consequential_drift, true);
+  assert.equal(parsed.accept_invalidated, true);
+  assert.deepEqual(parsed.added_consequential_routes.map((r: any) => r.operation), ["create_payout"]);
+  assert.deepEqual(parsed.removed_routes.map((r: any) => r.operation), ["delete_customer"]);
+  assert.equal(parsed.changed_money_fields.length, 1);
+  assert.equal(parsed.changed_money_fields[0].old.encoding, "number");
+  assert.equal(parsed.changed_money_fields[0].new.encoding, "string");
+  assert.equal(parsed.changed_idempotency_headers.length, 1);
+  assert.deepEqual(parsed.changed_idempotency_headers[0].old_headers, ["Idempotency-Key"]);
+  assert.deepEqual(parsed.changed_idempotency_headers[0].new_headers, []);
 });

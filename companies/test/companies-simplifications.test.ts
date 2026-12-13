@@ -6,18 +6,28 @@ import { YamlParseError, parseYaml } from "../yaml.ts";
 import { draftFromText, main as openapiMain, Refusal, specFromAccept } from "../openapi-to-spec.ts";
 import { sha256 } from "../openapi-read.ts";
 import { buildValidatedAccept, interactiveAccept, parseKeepRuleFlag, runAcceptDraftCli } from "../accept-draft.ts";
+import { createHmac } from "node:crypto";
 import {
   assertLoopbackHost,
   buildSlackApprovalMessage,
   buildTeamsApprovalMessage,
   callDigestOf,
+  fetchUncertainIntents,
+  handleSlackAction,
+  handleTeamsAction,
+  renderInboxHtml,
+  renderIntentsHtml,
+  resolveUncertainIntent,
   sendSignedApprovalWebhook,
+  signGuardNotifyPayload,
   signWebhookPayload,
   startApprovalsInbox,
   summarizeReview,
+  verifySlackRequestSignature,
+  verifyTeamsRequestSignature,
   verifyWebhookSignature,
 } from "../approvals-inbox.ts";
-import type { GuardReviewItem } from "../approvals-inbox.ts";
+import type { GuardIntentItem, GuardReviewItem, WebhookBridgeConfig } from "../approvals-inbox.ts";
 import { captureIo, tempDir } from "./helpers.ts";
 
 const SAMPLE_OPENAPI_YAML = `---
@@ -338,4 +348,315 @@ test("approvals-inbox loopback HTTP server shows reviews in zero-JS HTML, blocks
   } finally {
     await inbox.close();
   }
+});
+
+test("approvals-inbox renders B37 multi-approver progress, votes, requested_by, and may_still_decide", () => {
+  const review: GuardReviewItem = {
+    id: "apr_b37_1",
+    tool: "razorpay",
+    operation: "refund",
+    agent: "support-bot",
+    rule: "committee-approval",
+    arguments: ["map", { amount: ["int", "150000"], payment_id: ["str", "pay_42"] }],
+    approvals_needed: 2,
+    approvals_given: 1,
+    votes: [{ approver: "asha", decision: "approve", role: "committee", at_ms: "1765190400000" }],
+    requested_by: ["ravi"],
+    may_still_decide: ["meena", "vikram"],
+    expires_at_ms: "1765276800000",
+  };
+
+  const summary = summarizeReview(review);
+  assert.equal(summary.approvalsNeeded, 2);
+  assert.equal(summary.approvalsGiven, 1);
+  assert.deepEqual(summary.requestedBy, ["ravi"]);
+  assert.deepEqual(summary.mayStillDecide, ["meena", "vikram"]);
+  assert.equal(summary.votes?.length, 1);
+  assert.equal(summary.votes?.[0].approver, "asha");
+  assert.equal(summary.votes?.[0].decision, "approve");
+
+  const html = renderInboxHtml({
+    nonce: "nonce123",
+    csrf: "csrf123",
+    reviews: [summary],
+    guardUrl: "http://127.0.0.1:8082",
+  });
+  assert.doesNotMatch(html, /<script\b/iu);
+  assert.match(html, /1 \/ 2/u);
+  assert.match(html, /asha.*approve.*committee/u);
+  assert.match(html, /Requested by \(excluded from voting\).*ravi/u);
+  assert.match(html, /May still decide.*meena, vikram/u);
+  assert.match(html, /href="\/intents"/u);
+
+  const slackJson = JSON.stringify(buildSlackApprovalMessage(review, "http://127.0.0.1:8787"));
+  assert.match(slackJson, /1 \/ 2/u);
+  assert.match(slackJson, /meena, vikram/u);
+  assert.match(slackJson, /geometer_approve/u);
+
+  const teamsJson = JSON.stringify(buildTeamsApprovalMessage(review, "http://127.0.0.1:8787"));
+  assert.match(teamsJson, /1 \/ 2/u);
+  assert.match(teamsJson, /Action\.Submit/u);
+});
+
+test("two-way Slack webhook handler verifies signature + timestamp, rejects unknown users, and forwards signed /admin/notify", async () => {
+  const nowMs = 1_765_190_400_000;
+  const nowSec = Math.floor(nowMs / 1000);
+  const slackSecret = "slack-signing-secret-xyz";
+  const notifySecret = "guard-notify-secret-asha";
+  const forwardedCalls: { url: string; sig: string; raw: string; body: Record<string, unknown> }[] = [];
+
+  const config: WebhookBridgeConfig = {
+    guardAdminUrl: "http://127.0.0.1:8082",
+    slackSigningSecret: slackSecret,
+    userMap: {
+      U_ASHA_1: { approverId: "asha", notifySecret },
+    },
+    nowMs: () => nowMs,
+    nonceFn: () => "nonce-slack-001",
+    fetchImpl: async (url, init) => {
+      const raw = String(init?.body ?? "");
+      const sig = new Headers(init?.headers).get("x-geo-signature") ?? "";
+      forwardedCalls.push({ url: String(url), sig, raw, body: JSON.parse(raw) });
+      return new Response(JSON.stringify({ id: "apr_b37_1", state: "approved", approver: "asha" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+
+  const makeSlackBody = (userId: string) =>
+    new URLSearchParams({
+      payload: JSON.stringify({
+        user: { id: userId },
+        actions: [
+          {
+            action_id: "geometer_approve",
+            value: JSON.stringify({ approval_id: "apr_b37_1", decision: "approve" }),
+          },
+        ],
+      }),
+    }).toString();
+
+  const signSlack = (ts: number, body: string) =>
+    `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${body}`).digest("hex")}`;
+
+  // 1. Invalid signature rejected 401
+  const validBody = makeSlackBody("U_ASHA_1");
+  const badSig = await handleSlackAction(
+    {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-slack-request-timestamp": String(nowSec),
+        "x-slack-signature": "v0=0000000000000000000000000000000000000000000000000000000000000000",
+      },
+      rawBody: validBody,
+    },
+    config,
+  );
+  assert.equal(badSig.status, 401);
+  assert.equal(forwardedCalls.length, 0);
+
+  // 2. Stale timestamp (> 5 min) rejected 401
+  const staleTs = nowSec - 301;
+  assert.equal(verifySlackRequestSignature(slackSecret, String(staleTs), validBody, signSlack(staleTs, validBody), nowSec), false);
+  const staleRes = await handleSlackAction(
+    {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-slack-request-timestamp": String(staleTs),
+        "x-slack-signature": signSlack(staleTs, validBody),
+      },
+      rawBody: validBody,
+    },
+    config,
+  );
+  assert.equal(staleRes.status, 401);
+
+  // 3. Unknown Slack user rejected 403
+  const unknownBody = makeSlackBody("U_STRANGER_99");
+  const unknownRes = await handleSlackAction(
+    {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-slack-request-timestamp": String(nowSec),
+        "x-slack-signature": signSlack(nowSec, unknownBody),
+      },
+      rawBody: unknownBody,
+    },
+    config,
+  );
+  assert.equal(unknownRes.status, 403);
+  assert.equal(forwardedCalls.length, 0);
+
+  // 4. Verified allowlisted user forwards properly signed POST /admin/notify
+  const okRes = await handleSlackAction(
+    {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "x-slack-request-timestamp": String(nowSec),
+        "x-slack-signature": signSlack(nowSec, validBody),
+      },
+      rawBody: validBody,
+    },
+    config,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.ok, true);
+  assert.equal(forwardedCalls.length, 1);
+  assert.equal(forwardedCalls[0].url, "http://127.0.0.1:8082/admin/notify");
+  assert.deepEqual(forwardedCalls[0].body, {
+    approval: "apr_b37_1",
+    decision: "approve",
+    approver: "asha",
+    at_ms: String(nowMs),
+    nonce: "nonce-slack-001",
+  });
+  const expected = signGuardNotifyPayload(notifySecret, forwardedCalls[0].body as any);
+  assert.equal(forwardedCalls[0].sig, expected.signature);
+});
+
+test("two-way Teams webhook handler verifies HMAC / Geometer signature, rejects unknown users, and forwards signed /admin/notify", async () => {
+  const nowMs = 1_765_190_500_000;
+  const nowSec = Math.floor(nowMs / 1000);
+  const teamsSecret = "teams-hmac-secret-key-123";
+  const notifySecret = "guard-notify-secret-meena";
+  const forwarded: { url: string; sig: string; body: Record<string, unknown> }[] = [];
+
+  const config: WebhookBridgeConfig = {
+    guardAdminUrl: "http://127.0.0.1:8082",
+    teamsHmacSecret: teamsSecret,
+    userMap: {
+      "aad-meena-42": { approverId: "meena", notifySecret },
+    },
+    nowMs: () => nowMs,
+    nonceFn: () => "nonce-teams-002",
+    fetchImpl: async (url, init) => {
+      const raw = String(init?.body ?? "");
+      const sig = new Headers(init?.headers).get("x-geo-signature") ?? "";
+      forwarded.push({ url: String(url), sig, body: JSON.parse(raw) });
+      return new Response(JSON.stringify({ id: "apr_b37_1", state: "denied", approver: "meena" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+
+  const teamsBody = JSON.stringify({
+    from: { aadObjectId: "aad-meena-42", name: "Meena" },
+    value: { approval_id: "apr_b37_1", decision: "deny" },
+  });
+  const teamsHmac = createHmac("sha256", Buffer.from(teamsSecret, "utf8")).update(teamsBody, "utf8").digest("base64");
+  assert.equal(verifyTeamsRequestSignature(teamsSecret, teamsBody, { authorization: `HMAC ${teamsHmac}` }, nowSec), true);
+
+  // Invalid HMAC -> 401
+  const badRes = await handleTeamsAction(
+    { headers: { authorization: "HMAC invalid==" }, rawBody: teamsBody },
+    config,
+  );
+  assert.equal(badRes.status, 401);
+
+  // Unknown Teams user -> 403
+  const unknownBody = JSON.stringify({
+    from: { aadObjectId: "aad-outsider" },
+    value: { approval_id: "apr_b37_1", decision: "approve" },
+  });
+  const unknownSigned = signWebhookPayload(teamsSecret, nowSec, unknownBody);
+  const unknownRes = await handleTeamsAction(
+    {
+      headers: {
+        "x-geometer-signature": unknownSigned.signature,
+        "x-geometer-timestamp": unknownSigned.timestamp,
+      },
+      rawBody: unknownBody,
+    },
+    config,
+  );
+  assert.equal(unknownRes.status, 403);
+  assert.equal(forwarded.length, 0);
+
+  // Valid Teams HMAC -> signed POST /admin/notify
+  const okRes = await handleTeamsAction(
+    { headers: { authorization: `HMAC ${teamsHmac}` }, rawBody: teamsBody },
+    config,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(forwarded.length, 1);
+  assert.deepEqual(forwarded[0].body, {
+    approval: "apr_b37_1",
+    decision: "deny",
+    approver: "meena",
+    at_ms: String(nowMs),
+    nonce: "nonce-teams-002",
+  });
+  const expected = signGuardNotifyPayload(notifySecret, forwarded[0].body as any);
+  assert.equal(forwarded[0].sig, expected.signature);
+});
+
+test("unresolved OUTCOME_UNKNOWN intents view renders verification warning and resolves via admin credential", async () => {
+  const sampleIntents: GuardIntentItem[] = [
+    {
+      intent: "intent:fa8690f73eaf3d0bf595ede05afa4191ba220087f250a549812e8ce816736da9",
+      state: "outcome_unknown",
+      operation: "refund",
+      detail: "the provider answered 500",
+      idempotency_key: "geo-fa8690f73eaf3d0bf595ede05afa4191-0",
+      attempts: 1,
+      first_dispatch_ms: "1765190400000",
+    },
+    {
+      intent: "intent:1111111111111111111111111111111111111111111111111111111111111111",
+      state: "reconciled",
+      operation: "refund",
+    },
+  ];
+
+  const seenCalls: { url: string; method: string; auth: string; body?: unknown }[] = [];
+  const fakeFetch: typeof fetch = async (url, init) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    seenCalls.push({ url: u, method, auth, body });
+    if (u.endsWith("/admin/intents")) {
+      return new Response(JSON.stringify({ intents: sampleIntents }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (u.endsWith("/admin/intents/resolve")) {
+      return new Response(JSON.stringify({ intent: body.intent, state: body.resolution === "happened" ? "reconciled" : "rejected_without_effect" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const uncertain = await fetchUncertainIntents({
+    guardAdminUrl: "http://127.0.0.1:8082",
+    adminToken: "tok_admin_only",
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(uncertain.length, 1);
+  assert.equal(uncertain[0].state, "outcome_unknown");
+
+  const html = renderIntentsHtml({
+    nonce: "n1",
+    csrf: "c1",
+    intents: uncertain,
+    guardUrl: "http://127.0.0.1:8082",
+  });
+  assert.doesNotMatch(html, /<script\b/iu);
+  assert.match(html, /Only choose did_not_happen after verifying at the upstream API/u);
+  assert.ok(html.includes(uncertain[0].intent));
+  assert.match(html, /action="\/intents\/resolve"/u);
+
+  const resolved = await resolveUncertainIntent({
+    guardAdminUrl: "http://127.0.0.1:8082",
+    adminToken: "tok_admin_only",
+    intent: uncertain[0].intent,
+    resolution: "happened",
+    fetchImpl: fakeFetch,
+  });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.body.state, "reconciled");
+  assert.equal(seenCalls[1].auth, "Bearer tok_admin_only");
+  assert.deepEqual(seenCalls[1].body, { intent: uncertain[0].intent, resolution: "happened" });
 });

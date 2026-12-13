@@ -107,3 +107,87 @@ test("a file that is not an OpenAPI 3 JSON/YAML document is refused in plain wor
   assert.throws(() => parseOpenApi("<html>"), /not JSON or YAML/u);
   assert.throws(() => parseOpenApi("[]"), /not an object/u);
 });
+
+test("nested string money fields (amount.value, total.amount) are kept with nested=true, numeric=false, type=string while currency/metadata strings are dropped", () => {
+  const r = read(doc({
+    "/payouts": {
+      post: {
+        operationId: "createPayout",
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  amount: {
+                    type: "object",
+                    properties: {
+                      value: { type: "string" },
+                      currency: { type: "string" },
+                      description: { type: "string" },
+                    },
+                  },
+                  total: {
+                    type: "object",
+                    properties: {
+                      amount: { type: "string" },
+                      count: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        ...ok,
+      },
+    },
+  }));
+  const op = r.operations[0]!;
+  const amountVal = op.fields.find((f) => f.name === "amount.value");
+  const totalAmt = op.fields.find((f) => f.name === "total.amount");
+  assert.ok(amountVal, "amount.value kept");
+  assert.equal(amountVal.nested, true);
+  assert.equal(amountVal.numeric, false);
+  assert.equal(amountVal.type, "string");
+  assert.ok(totalAmt, "total.amount kept");
+  assert.equal(totalAmt.nested, true);
+  assert.equal(totalAmt.numeric, false);
+  assert.equal(totalAmt.type, "string");
+  assert.equal(op.fields.find((f) => f.name === "amount.currency"), undefined);
+  assert.equal(op.fields.find((f) => f.name === "amount.description"), undefined);
+  assert.equal(op.fields.find((f) => f.name === "total.count"), undefined);
+});
+
+test("components.securitySchemes detects apiKey, http bearer/basic, and oauth2, and is omitted when absent", () => {
+  const plain = read(doc({ "/ping": { get: ok } }));
+  assert.equal(plain.securitySchemes, undefined);
+
+  const secured = read(doc({ "/ping": { get: ok } }, {
+    components: {
+      securitySchemes: {
+        ApiKeyAuth: { type: "apiKey", in: "header", name: "X-API-Key" },
+        BearerAuth: { type: "http", scheme: "bearer" },
+        BasicAuth: { type: "http", scheme: "basic" },
+        OAuthApp: {
+          type: "oauth2",
+          flows: {
+            clientCredentials: { tokenUrl: "https://auth.example.test/oauth/token", scopes: { "refunds:write": "Issue refunds" } },
+          },
+        },
+      },
+    },
+  }));
+  assert.ok(secured.securitySchemes);
+  assert.equal(secured.securitySchemes.length, 4);
+  assert.deepEqual(secured.securitySchemes[0], { name: "ApiKeyAuth", type: "apiKey", in: "header", headerName: "X-API-Key" });
+  assert.deepEqual(secured.securitySchemes[1], { name: "BearerAuth", type: "http", scheme: "bearer", headerName: "Authorization" });
+  assert.deepEqual(secured.securitySchemes[2], { name: "BasicAuth", type: "http", scheme: "basic", headerName: "Authorization" });
+  assert.deepEqual(secured.securitySchemes[3], {
+    name: "OAuthApp",
+    type: "oauth2",
+    headerName: "Authorization",
+    flows: ["clientCredentials"],
+    tokenUrl: "https://auth.example.test/oauth/token",
+  });
+});
