@@ -128,14 +128,14 @@ export async function ensureGoRuntimes(ctx: GoBuildContext): Promise<GoBuild> {
     mkdirSync(join(root, "home", "node"), { recursive: true });
     const user = typeof process.getuid === "function" ? `${process.getuid()}:${process.getgid?.() ?? 0}` : GO_RUN_USER;
     // one loop, so a program added to GO_PROGRAMS is built by the same command; `set -e` stops at the first failure; then the builder image's certificate authorities, for https calls
-    const script = `set -e; for p in "$@"; do go build -p 1 -trimpath -mod=readonly -buildvcs=false -ldflags "-s -w" -o "/out/$p" "./cmd/$p"; done; mkdir -p /out/${GO_CA_FILE.split("/").slice(0, -1).join("/")}; cp /${GO_CA_FILE} /out/${GO_CA_FILE}`;
+    const script = `set -e; i=0; n=$#; for p in "$@"; do i=$((i + 1)); echo "  [$i/$n] Building $p..."; go build -p 1 -trimpath -mod=readonly -buildvcs=false -ldflags "-s -w" -o "/out/$p" "./cmd/$p"; echo "  [$i/$n] Built $p"; done; mkdir -p /out/${GO_CA_FILE.split("/").slice(0, -1).join("/")}; cp /${GO_CA_FILE} /out/${GO_CA_FILE}`;
     const compiled = await ctx.runner.run(ctx.docker, [
       "run", "--rm", "--user", user,
       "--memory", `${GO_BUILD_MEMORY_MB}m`, "--memory-swap", `${GO_BUILD_MEMORY_MB}m`,
       "-e", "CGO_ENABLED=0", "-e", "GOTOOLCHAIN=local", "-e", "GOMAXPROCS=1", "-e", "GOGC=50", "-e", "GOPATH=/go", "-e", "GOCACHE=/go/build-cache", "-e", "HOME=/tmp",
       "-v", `${join(ctx.appDir, "go")}:/src:ro`, "-v", `${root}:/out`, "-v", `${GO_CACHE_VOLUME}:/go`, "-w", "/src",
       builder.ref, "sh", "-c", script, "sh", ...GO_PROGRAMS,
-    ], { timeoutMs: 20 * 60_000 });
+    ], { timeoutMs: 20 * 60_000, onLine: (line) => ctx.log(line) });
     // 137 is a process killed by the memory wall (the kernel's out-of-memory kill, or Docker's)
     if (compiled.code === 137) return { ok: false, reason: `The Go shop programs could not be built: the build was stopped at its memory limit of ${GO_BUILD_MEMORY_MB} MB so the shops keep running. Free some memory (stop what is not needed, or use a larger server) and run it again. Nothing was changed.` };
     if (compiled.code !== 0) return { ok: false, reason: `The Go shop programs could not be built (${lastLines(compiled)}). Nothing was changed.` };

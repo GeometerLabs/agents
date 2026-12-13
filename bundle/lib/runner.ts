@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 
 export interface RunResult { code: number; stdout: string; stderr: string }
-export interface RunOptions { input?: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> }
+export interface RunOptions { input?: string; timeoutMs?: number; cwd?: string; env?: Record<string, string>; onLine?: (line: string) => void }
 export interface Runner { run(command: string, args: string[], options?: RunOptions): Promise<RunResult> }
 
 export const realRunner: Runner = {
@@ -12,11 +12,19 @@ export const realRunner: Runner = {
       const child = spawn(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: ["pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
+      let pending = "";
+      const emit = (chunk: string) => {
+        if (!options.onLine) return;
+        pending += chunk;
+        const lines = pending.split(/\r?\n/u);
+        pending = lines.pop() ?? "";
+        for (const line of lines) if (line.trim()) options.onLine(line);
+      };
       const timer = options.timeoutMs ? setTimeout(() => child.kill("SIGKILL"), options.timeoutMs) : undefined;
-      child.stdout.on("data", (c: Buffer) => { stdout += c.toString("utf8"); });
+      child.stdout.on("data", (c: Buffer) => { const s = c.toString("utf8"); stdout += s; emit(s); });
       child.stderr.on("data", (c: Buffer) => { stderr += c.toString("utf8"); });
       child.on("error", (e) => { if (timer) clearTimeout(timer); resolve({ code: 127, stdout, stderr: `${stderr}${e.message}` }); });
-      child.on("close", (code) => { if (timer) clearTimeout(timer); resolve({ code: code ?? 1, stdout, stderr }); });
+      child.on("close", (code) => { if (timer) clearTimeout(timer); if (options.onLine && pending.trim()) options.onLine(pending); resolve({ code: code ?? 1, stdout, stderr }); });
       child.stdin.on("error", () => undefined);
       child.stdin.end(options.input ?? "");
     });
