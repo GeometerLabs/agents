@@ -53,6 +53,9 @@ type Kit struct {
 	QRImage ownermarked.ImageMaker
 	// Voice is the shop's voice service (runtime.json `speech`, internal/voice); nil: voice is off, and a voice note gets the one line asking to type
 	Voice *speech.Service
+	// SkipExpiryRecheck disables hold-expiry slot conflict re-verification in afterDeposit;
+	// strictly for negative testing in geo-search (never set in production).
+	SkipExpiryRecheck bool
 	// shared is the part of the settings every shop has (the assistant's character), for the owner page's assistant view
 	shared *runtime.Settings
 	// given are the Guards given up on in this outage (core.ts `givenUp`): tasks no longer wait for them until one answers. Steps run one at a time, so no lock.

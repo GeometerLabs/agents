@@ -36,6 +36,9 @@ type Desk struct {
 	Billing  BillingLookup
 	Executor PayoutExecutor
 	NowMs    func() int64
+	// SkipIdempotencyCheck disables local SQLite idempotency and single-use
+	// approval consumption guards; strictly for negative testing in geo-search.
+	SkipIdempotencyCheck bool
 }
 
 // NewDesk constructs a Desk with sensible defaults.
@@ -239,9 +242,14 @@ func (d *Desk) evaluateInternal(ctx context.Context, rawReq TicketRequest, persi
 	ev.PayloadHash = ComputeCallPayloadHash(req.TicketID, req.OrderID, req.Action, req.RequestedMinor, ev.Currency, policy.SHA256)
 
 	// 3. Merge upstream billing state with crash-safe SQLite action ledger.
-	summary, err := d.Ledger.ComputeActionSummary(order, req.TicketID)
-	if err != nil {
-		return Evaluation{}, nil, err
+	var summary ActionSummary
+	if d.SkipIdempotencyCheck {
+		summary = computeSummary(order, nil, req.TicketID)
+	} else {
+		summary, err = d.Ledger.ComputeActionSummary(order, req.TicketID)
+		if err != nil {
+			return Evaluation{}, nil, err
+		}
 	}
 	ev.PriorActions = summary
 

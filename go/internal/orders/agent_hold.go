@@ -420,7 +420,7 @@ func (a *Agent) onCollected(ref string) error {
 		a.tellOwner(nil, a.owner(), "owner_hold_none", sayOpts{})
 		return nil
 	}
-	late := o.State == Expired
+	late := o.State == Expired || (o.HoldExpiresAt != nil && *o.HoldExpiresAt <= a.now())
 	if late {
 		// the unit was released at the end of the pickup time: if another customer's hold has it now, a late mark would promise one unit twice, so it is refused
 		for _, l := range o.Lines {
@@ -431,7 +431,9 @@ func (a *Agent) onCollected(ref string) error {
 				return nil
 			}
 		}
-		_ = o.MoveTo(AwaitingAdvance)
+		if o.State == Expired {
+			_ = o.MoveTo(AwaitingAdvance)
+		}
 	}
 	_ = o.MoveTo(Confirmed)
 	_ = o.MoveTo(Completed)

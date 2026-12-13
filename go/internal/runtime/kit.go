@@ -360,3 +360,21 @@ func (r *Runtime) TaskState(key string) string {
 	}
 	return st
 }
+
+// StepEvent runs one template event synchronously through kitStep and persists
+// the resulting snapshot and record lines to SQLite. Used by deterministic
+// exploration harnesses that control virtual time and scheduling externally.
+func (r *Runtime) StepEvent(ev map[string]any) error {
+	return r.kitStep(ev, "", false)
+}
+
+// StepTick runs one template clock beat synchronously through kitStep and
+// persists the resulting snapshot and record lines to SQLite.
+func (r *Runtime) StepTick() error {
+	return r.kitStep(nil, "", false)
+}
+
+// CloseIdle releases route stores opened by New when Start was never called.
+func (r *Runtime) CloseIdle() {
+	r.closeRoutes()
+}

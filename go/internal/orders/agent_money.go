@@ -233,6 +233,19 @@ func (a *Agent) afterAdvance(o *Order) error {
 	}
 	switch o.State {
 	case AwaitingAdvance:
+		if o.HoldExpiresAt != nil && *o.HoldExpiresAt <= a.now() {
+			// The hold already elapsed before onTick transitioned o to Expired: another
+			// buyer may have claimed the stock (HoldsStock returns false once HoldExpiresAt <= now).
+			av := a.availability(o)
+			if av.blocked != "" {
+				a.log(o, o.Customer, "check_order", "blocked", map[string]any{"late": true}, logMore{decisions: av.decisions, notes: "the advance arrived after the hold ended and the cut-off, stock or day's limit no longer allows it"})
+				why := "stock"
+				if av.blocked == "after_cutoff" {
+					why = "cutoff"
+				}
+				return a.refundUnbookable(o, why)
+			}
+		}
 		return a.completeOrder(o)
 	case Expired:
 		// the hold ran out before the money came: if the cut-off has not passed and the stock and the day still allow it, take the order again; if not, give the money back

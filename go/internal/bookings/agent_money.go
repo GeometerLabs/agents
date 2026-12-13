@@ -230,8 +230,25 @@ func (a *Agent) reconcilePayments(b *Booking) error {
 func (a *Agent) afterDeposit(b *Booking) error {
 	switch b.State {
 	case AwaitingDeposit, NeedsOwner:
+		if b.State == AwaitingDeposit && !a.kit.SkipExpiryRecheck && b.HoldExpiresAt != nil && *b.HoldExpiresAt <= a.now() && b.StartMs != nil && b.EndMs != nil {
+			// The hold already elapsed before onTick transitioned b to Expired: another
+			// customer may have legally claimed the slot (CheckNoDoubleBooking ignores
+			// holds with TentativeUntil <= nowMs). Re-check slot availability before confirming.
+			hours, clash, err := a.slotRules(b, *b.StartMs, *b.EndMs)
+			if err != nil {
+				return err
+			}
+			if hours.Blocked() || clash.Blocked() {
+				a.releaseSlot(b, "the hold ran out and another booking took the slot")
+				return a.refundUnbookable(b, "slot_gone")
+			}
+		}
 		return a.completeBooking(b)
 	case Expired:
+		if a.kit.SkipExpiryRecheck {
+			_ = b.MoveTo(AwaitingDeposit)
+			return a.completeBooking(b)
+		}
 		// the hold ran out before the money came: take the slot again if it is still free; if not, give the money back
 		held, err := a.tryHold(b)
 		if err != nil {

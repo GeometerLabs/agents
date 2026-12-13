@@ -903,8 +903,21 @@ func (s *Store) DeclineEstimate(jobID, customerPhone, version string, nowMs int6
 		if NormalizePhone(j.CustomerPhone) != NormalizePhone(customerPhone) {
 			return ErrUnauthorizedStaff
 		}
+		if j.Status == StatusDisputed {
+			return ErrDisputedJob
+		}
+		if j.Status != StatusEstimateSent && j.Status != StatusExtraWorkPending {
+			return fmt.Errorf("%w: no pending estimate to decline in status %s", ErrInvalidTransition, j.Status)
+		}
 		if j.CurrentEstimateVersion != version {
 			return ErrEstimateMismatch
+		}
+		e, err := getEstimateTx(tx, jobID, version)
+		if err != nil {
+			return err
+		}
+		if e.Status != "pending" {
+			return fmt.Errorf("%w: estimate %s is %s", ErrEstimateMismatch, version, e.Status)
 		}
 		if _, err := tx.Exec("UPDATE estimates SET status = 'declined' WHERE job_id = ? AND version = ?", jobID, version); err != nil {
 			return err

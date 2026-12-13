@@ -373,64 +373,66 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 	// Serializes concurrent workers so at most ONE worker can reserve a ticket/idempotency key.
 	err = d.Ledger.inTx(func(x sqlExec) error {
 		// 1a. Check exact idempotency key first.
-		row := x.QueryRow(`
-			SELECT idempotency_key, ticket_id, order_id, action,
-			       amount_minor, currency, policy_id, policy_version, policy_hash,
-			       status, upstream_ref, requested_by, approval_id, error_message,
-			       created_at_ms, updated_at_ms
-			FROM actions
-			WHERE idempotency_key = ?
-		`, idemKey)
-		existing, scanErr := scanActionRow(row)
-		if scanErr == nil {
-			switch existing.Status {
-			case ActionStatusSucceeded:
-				cp := existing
-				replayed = &cp
-				return nil
-			case ActionStatusPendingReconciliation:
-				auditRejection = func() {
-					_ = d.Ledger.AppendAudit(normTicket.TicketID, normTicket.OrderID, "retry_held_pending_reconciliation", normTicket.RequestedBy, map[string]any{
-						"idempotency_key": idemKey,
-					}, nowMs)
+		if !d.SkipIdempotencyCheck {
+			row := x.QueryRow(`
+				SELECT idempotency_key, ticket_id, order_id, action,
+				       amount_minor, currency, policy_id, policy_version, policy_hash,
+				       status, upstream_ref, requested_by, approval_id, error_message,
+				       created_at_ms, updated_at_ms
+				FROM actions
+				WHERE idempotency_key = ?
+			`, idemKey)
+			existing, scanErr := scanActionRow(row)
+			if scanErr == nil {
+				switch existing.Status {
+				case ActionStatusSucceeded:
+					cp := existing
+					replayed = &cp
+					return nil
+				case ActionStatusPendingReconciliation:
+					auditRejection = func() {
+						_ = d.Ledger.AppendAudit(normTicket.TicketID, normTicket.OrderID, "retry_held_pending_reconciliation", normTicket.RequestedBy, map[string]any{
+							"idempotency_key": idemKey,
+						}, nowMs)
+					}
+					return fmt.Errorf("%w: %s", ErrPendingReconciliation, idemKey)
 				}
-				return fmt.Errorf("%w: %s", ErrPendingReconciliation, idemKey)
+			} else if !errors.Is(scanErr, sql.ErrNoRows) {
+				return scanErr
 			}
-		} else if !errors.Is(scanErr, sql.ErrNoRows) {
-			return scanErr
-		}
 
-		// 1b. Re-check ticket & order actions inside the write lock (prevents concurrent worker races).
-		orderActions, err := queryActions(x, "order_id = ?", normTicket.OrderID)
-		if err != nil {
-			return err
-		}
-		if ev.UpstreamOrder == nil {
-			return ErrUpstreamUnavailable
-		}
-		txSummary := computeSummary(*ev.UpstreamOrder, orderActions, normTicket.TicketID)
-		if txSummary.PendingReconciliationKey != "" {
-			return fmt.Errorf("%w: %s", ErrPendingReconciliation, txSummary.PendingReconciliationKey)
-		}
-		if !policy.AllowSplitRefundAndCredit {
-			if normTicket.Action == ActionRefund && txSummary.TicketHasCredit {
-				return ErrMutualExclusion
+			// 1b. Re-check ticket & order actions inside the write lock (prevents concurrent worker races).
+			orderActions, err := queryActions(x, "order_id = ?", normTicket.OrderID)
+			if err != nil {
+				return err
 			}
-			if normTicket.Action == ActionCredit && txSummary.TicketHasRefund {
-				return ErrMutualExclusion
+			if ev.UpstreamOrder == nil {
+				return ErrUpstreamUnavailable
 			}
-		}
-		if normTicket.Action == ActionRefund && txSummary.TicketHasRefund {
-			return ErrAlreadyActed
-		}
-		if normTicket.Action == ActionCredit && txSummary.TicketHasCredit {
-			return ErrAlreadyActed
-		}
-		if txSummary.OrderPaidMinor > 0 && txSummary.AlreadyRefundedMinor >= txSummary.OrderPaidMinor {
-			return ErrAlreadyActed
-		}
-		if normTicket.RequestedMinor > txSummary.RemainingRefundableMinor {
-			return ErrExceedsRemainingBalance
+			txSummary := computeSummary(*ev.UpstreamOrder, orderActions, normTicket.TicketID)
+			if txSummary.PendingReconciliationKey != "" {
+				return fmt.Errorf("%w: %s", ErrPendingReconciliation, txSummary.PendingReconciliationKey)
+			}
+			if !policy.AllowSplitRefundAndCredit {
+				if normTicket.Action == ActionRefund && txSummary.TicketHasCredit {
+					return ErrMutualExclusion
+				}
+				if normTicket.Action == ActionCredit && txSummary.TicketHasRefund {
+					return ErrMutualExclusion
+				}
+			}
+			if normTicket.Action == ActionRefund && txSummary.TicketHasRefund {
+				return ErrAlreadyActed
+			}
+			if normTicket.Action == ActionCredit && txSummary.TicketHasCredit {
+				return ErrAlreadyActed
+			}
+			if txSummary.OrderPaidMinor > 0 && txSummary.AlreadyRefundedMinor >= txSummary.OrderPaidMinor {
+				return ErrAlreadyActed
+			}
+			if normTicket.RequestedMinor > txSummary.RemainingRefundableMinor {
+				return ErrExceedsRemainingBalance
+			}
 		}
 
 		// 1c. Enforce deterministic verdict.
@@ -486,8 +488,10 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 				return fmt.Errorf("%w (approved=%s, got=%s)", ErrApprovalPayloadMismatch, apr.PayloadHash, payloadHash)
 			}
 			// Single-use approval: consume atomically with reservation.
-			if _, err := x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalConsumed, approvalID); err != nil {
-				return err
+			if !d.SkipIdempotencyCheck {
+				if _, err := x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalConsumed, approvalID); err != nil {
+					return err
+				}
 			}
 		case VerdictEligibleWithinLimit:
 			// Permitted within policy & auto-cap.
