@@ -291,6 +291,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
   const notFound = (r: Req) => page(r, 404, errorPage(r.ctx(), 404, r.ctx().w.errors.notFound));
 
   on("GET", /^\/healthz$/u, "public", (r) => body(r.res, 200, "text/plain; charset=utf-8", "ok\n"));
+  on("GET", /^\/favicon\.ico$/u, "public", (r) => body(r.res, 204, "text/plain; charset=utf-8", ""));
   on("GET", /^\/$/u, "public", (r) => redirect(r, r.account ? "/shops" : "/login"));
 
   on("GET", /^\/lang\/([a-z]{2})$/u, "public", (r) => {
@@ -1484,7 +1485,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
     };
     res.once("finish", () => log(`${req.method} ${redactPath(url.pathname)} ${res.statusCode} ${Date.now() - started}ms${account ? ` ${account.id}` : ""}`));
     try {
-      if (req.method !== "GET" && req.method !== "POST") return page(r, 405, errorPage(r.ctx(), 405, r.ctx().w.errors.wrongMethod));
+      if (req.method !== "GET" && req.method !== "POST") return body(res, 405, "text/plain; charset=utf-8", `${WORDS[lang].errors.wrongMethod}\n`);
       let route: Route | undefined;
       let pathMatched = false;
       for (const candidate of routes) {
@@ -1494,7 +1495,11 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
         if (candidate.method !== req.method) continue;
         route = candidate; r.params = m.slice(1); break;
       }
-      if (!route) return page(r, pathMatched ? 405 : 404, errorPage(r.ctx(), pathMatched ? 405 : 404, pathMatched ? r.ctx().w.errors.wrongMethod : r.ctx().w.errors.notFound));
+      if (!route) {
+        const status = pathMatched ? 405 : 404;
+        const msg = pathMatched ? WORDS[lang].errors.wrongMethod : WORDS[lang].errors.notFound;
+        return body(res, status, "text/html; charset=utf-8", errorPage({ w: WORDS[lang], lang, nonce, csrf: "", draftLanguage: isDraftLanguage(lang), path: url.pathname, canInvite, ...(account ? { who: { name: account.name, role: account.role } } : {}) }, status, msg), { "content-security-policy": cspFor(nonce) });
+      }
       if (route.access !== "public" && !account) return redirect(r, "/login");
       if (route.access === "builder" && account?.role !== "builder") return notFound(r);
       if (req.method === "POST") {
