@@ -47,6 +47,7 @@ import type { Runner } from "../../lib/runner.ts";
 import { TEST_PRIVATE_PEM, TEST_PUBLIC_HEX, signTest } from "../licence-helpers.ts";
 import { collect as collectProvenance } from "./provenance.ts";
 import { AGENT_INDEX, AGENT_NAME, OWNER, UPI_AGENT_INDEX, UPI_AGENT_NAME, calendarOf, phoneOf, secretsOf, shopName } from "./shops.ts";
+import { PROBE_MOUNT, UNREACHABLE, buildProofProbe, formatStatus, formatStatusBody, loadSpec, parseJsonBody, probeDns, probeHttp, probeHttpBatch, probeInspect, probeRawTcp, probeTcp } from "./probe.ts";
 import { fileURLToPath } from "node:url";
 
 const APP = new URL("../../../", import.meta.url).pathname.replace(/\/$/u, "");
@@ -88,8 +89,10 @@ function sh(command: string, a: string[], o: { input?: string; timeout?: number 
 const dk = (a: string[], o?: { input?: string; timeout?: number }) => sh("docker", a, o);
 const composeFile = join(SERVER, "generated", "compose.yaml");
 const testCompose = join(SCRATCH, "compose.test.yaml");
+const probeBinary = join(SCRATCH, "proof-probe");
 const dc = (a: string[], o?: { input?: string; timeout?: number }) => dk(["compose", "-f", composeFile, "-f", testCompose, "--project-directory", join(SERVER, "generated"), ...a], o);
 const exec = (service: string, a: string[], o?: { input?: string; timeout?: number }) => dc(["exec", "-T", service, ...a], o);
+/** Evaluate JS inside a Node-based bundle container (ops, relay, panel, panel-probe). Go runtime containers (rt-*) use `/proof-probe` (probe.ts, D103). */
 const nodeEval = (service: string, code: string, timeout = 60_000) => exec(service, ["node", "-e", code], { timeout });
 const containerOf = (service: string) => dc(["ps", "-q", service]).out.trim();
 /** "Up 2 minutes (healthy)" -- and NOT "(unhealthy)", which also contains the word. */
@@ -161,7 +164,15 @@ function writeTestCompose(): void {
     "panel-probe": { image: "node:26-alpine", user, command: ["sleep", "100000"], volumes: [`${join(SERVER, "secrets", "panel")}:/run/secrets:ro`], networks: ["panel"] },
     minio: { image: "minio/minio:latest", command: ["server", "/data"], environment: { MINIO_ROOT_USER: "proofkey", MINIO_ROOT_PASSWORD: "proofsecret123", MINIO_PROMETHEUS_AUTH_TYPE: "public" }, volumes: [`${join(SCRATCH, "minio")}:/data`], networks: ["egress"], ports: ["127.0.0.1::9000"] },
   };
-  for (const svc of bundleServices()) if (!TEST_SERVICES.has(svc)) services[svc] = { ...services[svc], cgroup_parent: `/${CAP_CGROUP}` };
+  for (const svc of bundleServices()) {
+    if (!TEST_SERVICES.has(svc)) {
+      services[svc] = {
+        ...services[svc],
+        cgroup_parent: `/${CAP_CGROUP}`,
+        ...(svc.startsWith("rt-") && existsSync(probeBinary) ? { volumes: [`${probeBinary}:${PROBE_MOUNT}:ro`] } : {}),
+      };
+    }
+  }
   if (services.refresher) services.refresher.depends_on = { standins: { condition: "service_healthy" } };
   writeFileSync(testCompose, `${yaml({ services, networks: { egress: {}, front: {}, panel: {} } })}\n`);
 }
@@ -250,14 +261,8 @@ async function waitFor(what: string, test: () => boolean | Promise<boolean>, sec
   return false;
 }
 
-/** A connection attempt from inside a container, answered in one word. */
-function probe(from: string, host: string, port: number): string {
-  const r = nodeEval(from, `const s=require('net').connect({host:'${host}',port:${port},timeout:3000});s.on('connect',()=>{console.log('REACHED');process.exit(0)});s.on('timeout',()=>{console.log('TIMEOUT');process.exit(0)});s.on('error',e=>{console.log('ERR '+e.code);process.exit(0)})`);
-  const answer = r.out.trim().split("\n").at(-1) ?? "";
-  return /^(REACHED|TIMEOUT|ERR [A-Z_]+)$/u.test(answer) ? answer : `DID-NOT-RUN (${(answer || r.err).trim().slice(0, 80)})`;
-}
-/** Only an explicit network refusal counts as "not reachable": a probe that failed to run proves nothing. */
-const UNREACHABLE = /^(TIMEOUT|ERR (ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET))$/u;
+/** A connection attempt from inside a container, answered in one word (uses /proof-probe inside rt-* Go runtimes, node -e inside Node services). */
+const probe = (from: string, host: string, port: number): string => probeTcp(exec, from, host, port);
 const ipOf = (service: string, network: string): string => dk(["inspect", containerOf(service), "--format", `{{(index .NetworkSettings.Networks "${PROJECT}_${network}").IPAddress}}`]).out.trim();
 /** A Guard shares its forwarder's network namespace, so the address on the admin network is the forwarder's. */
 const ownerOf = (service: string) => (service.startsWith("g-") ? `fwd-${service.slice(2)}` : service);
@@ -293,6 +298,9 @@ async function smoke(): Promise<void> {
 async function main_(): Promise<void> {
   say(`proof directory: ${SCRATCH}\nstarted ${results.startedAt}`);
   await smoke();
+  const builtProbe = buildProofProbe({ appDir: APP, outFile: probeBinary });
+  check("proof-probe static Go binary built for in-container runtime probes", builtProbe.ok, builtProbe.ok ? `${builtProbe.method}, linux/${builtProbe.arch}` : builtProbe.reason);
+  if (!builtProbe.ok) throw new Error(builtProbe.reason);
   // ------------------------------------------------------------------ the server folder, the stand-ins, the bucket, the fleet
   await makeServer(["--id", "proof", "--fleet-url", "http://host.docker.internal:18790", "--fleet-key-file", "fleet_key", "--licence-key", TEST_PUBLIC_HEX], true);
 
@@ -382,7 +390,12 @@ async function main_(): Promise<void> {
       }
       check(`after scaling to ${size} shops every Guard, runtime and shared service is (healthy)`, notHealthy.length === 0 && mustBeHealthy.length >= size * 4 + 4, { listed: mustBeHealthy.length, expected: size * 4 + 4, notHealthy: notHealthy.slice(0, 5) });
       const newest = shopName(size);
-      const viaModel = nodeEval(`rt-${newest}`, `fetch('http://g-model:8080/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer ${readSecret(`rt-${newest}`, "agent_model")}','content-type':'application/json'},body:JSON.stringify({model:'gpt-4o-mini',messages:[{role:'user',content:'hi'}]})}).then(r=>console.log(r.status))`).out.trim();
+      const viaModel = formatStatus(probeHttp(exec, `rt-${newest}`, {
+        method: "POST",
+        url: "http://g-model:8080/v1/chat/completions",
+        headers: { authorization: `Bearer ${readSecret(`rt-${newest}`, "agent_model")}`, "content-type": "application/json" },
+        body: { model: "gpt-4o-mini", messages: [{ role: "user", content: "hi" }] },
+      }));
       check(`the newest shop's runtime reaches the model Guard after the scale step (its namespace was not stranded)`, viaModel === "200", viaModel);
       measure(`${size} shops (idle)`, size);
       if (size === SIZES.filter((s) => s > 1)[0] && runs("isolation")) { await isolation(size); await panelAccess(size); }
@@ -498,10 +511,15 @@ async function isolation(shops: number) {
   }
   // and the owner of a shop cannot use the other shop's number: the WhatsApp Guard of shop 1 refuses shop 2's phone number id
   const agent = readSecret("rt-glow-salon", "agent_whatsapp");
-  const send = (phone: string) => nodeEval(rt, `fetch('http://g-glow-salon-whatsapp:8080/v21.0/${phone}/messages',{method:'POST',headers:{authorization:'Bearer ${agent}','content-type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',to:'919800000000',type:'text',text:{body:'hello'}})}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,160)))`).out.trim();
+  const send = (phone: string) => formatStatusBody(probeHttp(exec, rt, {
+    method: "POST",
+    url: `http://g-glow-salon-whatsapp:8080/v21.0/${phone}/messages`,
+    headers: { authorization: `Bearer ${agent}`, "content-type": "application/json" },
+    body: { messaging_product: "whatsapp", to: "919800000000", type: "text", text: { body: "hello" } },
+  }), 160);
   const own = send(phoneOf(1)); const foreign = send(phoneOf(2));
   // "let through" means Guard did not refuse: the stand-in's own answer (here its 24-hour-window rule, HTTP 400) has no `guard` object in it
-  check("the WhatsApp Guard lets the shop's own number through to the provider", !/"guard":/u.test(own) && !own.startsWith("403") && !own.startsWith("503"), own.slice(0, 120));
+  check("the WhatsApp Guard lets the shop's own number through to the provider", /^\d{3}\b/u.test(own) && !/"guard":/u.test(own) && !own.startsWith("403") && !own.startsWith("503"), own.slice(0, 120));
   check("the WhatsApp Guard refuses another shop's number (exact allowlist)", foreign.startsWith("403") && /own-number-only/u.test(foreign) && /"guard":/u.test(foreign + '"guard":'), foreign.slice(0, 160));
   results[`isolation${shops}`] = rows; save();
 }
@@ -583,11 +601,20 @@ async function killUnderLoad() {
   const link = () => JSON.parse(nodeEval("ops", `fetch('http://standins:8790/_standin/state').then(r=>r.json()).then(j=>console.log(JSON.stringify({links:j.links.length,refunds:j.refunds.length})))`).out.trim().split("\n").at(-1) ?? "{}") as { links: number; refunds: number };
   const before = link();
   // 12 requests a second for 24 s from inside the runtime; the Guard is killed 8 s in
-  const load = `let ok=0,refused=0,unreachable=0,other=0;const t0=Date.now();const log=[];
-(async()=>{while(Date.now()-t0<24000){const started=Date.now()-t0;try{const r=await fetch('http://g-glow-salon-razorpay:8080/v1/payment_links',{method:'POST',headers:{authorization:'Bearer ${agent}','content-type':'application/json'},body:JSON.stringify({amount:20000,currency:'INR',description:'load',reference_id:'${RAW_LOAD_REF}'+started+'-'+Math.random()}),signal:AbortSignal.timeout(2500)});if(r.status===200||r.status===201)ok++;else if(r.status===403||r.status===503)refused++;else other++;await r.arrayBuffer()}catch(e){unreachable++}await new Promise(r=>setTimeout(r,80))}
-console.log(JSON.stringify({ok,refused,unreachable,other}))})()`;
-  const child = spawn("docker", ["compose", "-f", composeFile, "-f", testCompose, "--project-directory", join(SERVER, "generated"), "exec", "-T", rt, "node", "-e", load], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("docker", ["compose", "-f", composeFile, "-f", testCompose, "--project-directory", join(SERVER, "generated"), "exec", "-T", rt, PROBE_MOUNT, "load"], { stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.end(JSON.stringify(loadSpec({
+    url: "http://g-glow-salon-razorpay:8080/v1/payment_links",
+    method: "POST",
+    headers: { authorization: `Bearer ${agent}`, "content-type": "application/json" },
+    bodyTemplate: { amount: 20000, currency: "INR", description: "load" },
+    uniqueField: "reference_id",
+    uniquePrefix: RAW_LOAD_REF,
+    durationMs: 24_000,
+    intervalMs: 80,
+    requestTimeoutMs: 2500,
+  })));
   let out = ""; child.stdout.on("data", (c: Buffer) => { out += c.toString(); });
+  let errOut = ""; child.stderr.on("data", (c: Buffer) => { errOut += c.toString(); });
   await sleep(8000);
   const midLinks = link();
   const killedAt = Date.now();
@@ -595,10 +622,10 @@ console.log(JSON.stringify({ok,refused,unreachable,other}))})()`;
   const afterKillLinks = link();
   await new Promise<void>((resolve) => child.on("close", () => resolve()));
   const after = link();
-  const counts = JSON.parse(out.trim().split("\n").at(-1) ?? "{}");
+  const counts = (() => { try { return JSON.parse(out.trim().split("\n").at(-1) || "{}") as { ok?: number; refused?: number; unreachable?: number; other?: number }; } catch { return { error: (out || errOut).trim().slice(0, 160) }; } })();
   say(`load results: ${JSON.stringify(counts)}; links at the stand-in: before ${before.links}, 8 s in ${midLinks.links}, just after the kill ${afterKillLinks.links}, at the end ${after.links}`);
   check("under load, some calls went through before the kill", midLinks.links > before.links, { before: before.links, mid: midLinks.links });
-  check("after the Razorpay Guard was stopped NOTHING reached the Razorpay stand-in", after.links === afterKillLinks.links && counts.unreachable > 0, { atKill: afterKillLinks.links, atEnd: after.links, unreachable: counts.unreachable, afterSeconds: Math.round((Date.now() - killedAt) / 1000) });
+  check("after the Razorpay Guard was stopped NOTHING reached the Razorpay stand-in", after.links === afterKillLinks.links && ("unreachable" in counts ? (counts.unreachable ?? 0) > 0 : false), { atKill: afterKillLinks.links, atEnd: after.links, unreachable: "unreachable" in counts ? counts.unreachable : counts, afterSeconds: Math.round((Date.now() - killedAt) / 1000) });
   results.killUnderLoad = { before, midLinks, afterKillLinks, after, counts };
   dc(["up", "-d", "g-glow-salon-razorpay"]);
   await waitFor("the Guard to be ready again", () => healthy("g-glow-salon-razorpay"), 90);
@@ -606,7 +633,7 @@ console.log(JSON.stringify({ok,refused,unreachable,other}))})()`;
   // and a crash (SIGKILL) is restarted by Docker on its own, in the same namespace
   dk(["kill", "--signal", "SIGABRT", containerOf("g-glow-salon-razorpay")]); // a real crash (the process dies); `docker kill` with SIGKILL counts as stopping it by hand, and Docker then does not restart it
   const back = await waitFor("the crashed Guard to be restarted by Docker", () => healthy("g-glow-salon-razorpay"), 90);
-  const reach = nodeEval(rt, `fetch('http://g-glow-salon-razorpay:8080/v1/payment_links',{headers:{authorization:'Bearer ${agent}'}}).then(r=>console.log(r.status))`).out.trim();
+  const reach = formatStatus(probeHttp(exec, rt, { url: "http://g-glow-salon-razorpay:8080/v1/payment_links", headers: { authorization: `Bearer ${agent}` } }));
   check("a crashed Guard is restarted by Docker and answers its runtime again (the forwarder owns the namespace)", back && /^(200|403)$/u.test(reach), reach);
 }
 
@@ -621,7 +648,12 @@ async function heldRefundSurvives() {
   say("\n== a held refund survives restarting the runtime and the Guard ==");
   const rt = "rt-glow-salon";
   const agent = readSecret(rt, "agent_razorpay");
-  const call = (method: string, path: string, body?: unknown) => { const r = nodeEval(rt, `fetch('http://g-glow-salon-razorpay:8080${path}',{method:'${method}',headers:{authorization:'Bearer ${agent}','content-type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(async r=>console.log(JSON.stringify({status:r.status,body:await r.json().catch(()=>null)})))`); try { return JSON.parse(r.out.trim().split("\n").at(-1) ?? "{}") as { status: number; body: any }; } catch { return { status: 0, body: r.err }; } };
+  const call = (method: string, path: string, body?: unknown) => parseJsonBody(probeHttp(exec, rt, {
+    method,
+    url: `http://g-glow-salon-razorpay:8080${path}`,
+    headers: { authorization: `Bearer ${agent}`, "content-type": "application/json" },
+    ...(body !== undefined ? { body } : {}),
+  }));
   const stand = (path: string, body?: unknown) => JSON.parse(nodeEval("ops", `fetch('http://standins:8790${path}',{${body ? `method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(r=>r.text()).then(t=>console.log(t))`).out.trim().split("\n").at(-1) ?? "{}");
   const created = call("POST", "/v1/payment_links", { amount: 20000, currency: "INR", description: "deposit", reference_id: "held-1" });
   const linkId = created.body?.id;
@@ -665,13 +697,18 @@ a.prepare("INSERT INTO policy_log(digest,action,at_ms,note) VALUES(?,?,?,?)").ru
   exec("ops", ["node", "/app/bundle/services/ops.ts", "admin", "g-glow-salon-razorpay", "POST", "/admin/reload", "{}"]);
   let r = readyz();
   if (r === "200") { // a call under a policy the tripwires have not seen runs them on the spot
-    nodeEval("rt-glow-salon", `fetch('http://g-glow-salon-razorpay:8080/v1/payment_links',{headers:{authorization:'Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}'}}).then(r=>console.log(r.status))`);
+    probeHttp(exec, "rt-glow-salon", { url: "http://g-glow-salon-razorpay:8080/v1/payment_links", headers: { authorization: `Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}` } });
     await waitFor("/readyz to turn 503", () => (r = readyz()) === "503", 40);
   }
   check("a failed tripwire turns /readyz to 503", r === "503", { readyz: r });
   const tw = status("g-glow-salon-razorpay").body?.tripwires;
   check("the Guard says which tripwires failed", tw?.ok === false && Array.isArray(tw?.failed) && tw.failed.length > 0, { passed: tw?.passed, of: tw?.of, failed: tw?.failed });
-  const call = nodeEval("rt-glow-salon", `fetch('http://g-glow-salon-razorpay:8080/v1/payment_links',{method:'POST',headers:{authorization:'Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}','content-type':'application/json'},body:JSON.stringify({amount:20000,currency:'INR',description:'x',reference_id:'x-'+Math.random()})}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,200)))`).out.trim();
+  const call = formatStatusBody(probeHttp(exec, "rt-glow-salon", {
+    method: "POST",
+    url: "http://g-glow-salon-razorpay:8080/v1/payment_links",
+    headers: { authorization: `Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}`, "content-type": "application/json" },
+    body: { amount: 20000, currency: "INR", description: "x", reference_id: `x-${Math.random()}` },
+  }), 200);
   check("and while it is failed every call is refused", call.startsWith("503") && /self-check failed/u.test(call), call.slice(0, 160));
   // the heartbeat says not ready, and fleet's "Guard stopped" alert fires
   const heartbeat = await waitFor("fleet to hear the Guard is not ready", () => /guard_not_ready|Guard stopped|not ready/iu.test(readFileSync(fleetLog, "utf8")), 90);
@@ -711,7 +748,12 @@ async function stopPersists() {
   check("the stop record says who", /stopped by \S+@\S+/u.test(st("g-glow-salon-razorpay")?.reason ?? "") && readStatus(SERVER, "glow-salon")?.stopped?.by !== undefined, st("g-glow-salon-razorpay")?.reason);
   dc(["restart", "g-glow-salon-razorpay"]); await waitFor("the Guard", () => healthy("g-glow-salon-razorpay"), 90);
   check("the kill switch survives a restart of the Guard", st("g-glow-salon-razorpay")?.on === true, "");
-  const refused = nodeEval("rt-glow-salon", `fetch('http://g-glow-salon-razorpay:8080/v1/payment_links',{method:'POST',headers:{authorization:'Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}','content-type':'application/json'},body:JSON.stringify({amount:20000,currency:'INR',description:'x',reference_id:'y'})}).then(async r=>console.log(r.status))`).out.trim();
+  const refused = formatStatus(probeHttp(exec, "rt-glow-salon", {
+    method: "POST",
+    url: "http://g-glow-salon-razorpay:8080/v1/payment_links",
+    headers: { authorization: `Bearer ${readSecret("rt-glow-salon", "agent_razorpay")}`, "content-type": "application/json" },
+    body: { amount: 20000, currency: "INR", description: "x", reference_id: "y" },
+  }));
   check("a stopped shop's Guard refuses new calls", refused === "503", refused);
   await main(["start", "glow-salon", "--server", SERVER], ctxFor());
 }
@@ -743,7 +785,12 @@ async function modelGuard() {
   say("\n== the model Guard ==");
   const rt = "rt-glow-salon";
   const agent = readSecret(rt, "agent_model");
-  const ask = (model: string) => nodeEval(rt, `fetch('http://g-model:8080/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer ${agent}','content-type':'application/json'},body:JSON.stringify({model:'${model}',messages:[{role:'user',content:'hi'}]})}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,100)))`).out.trim();
+  const ask = (model: string) => formatStatusBody(probeHttp(exec, rt, {
+    method: "POST",
+    url: "http://g-model:8080/v1/chat/completions",
+    headers: { authorization: `Bearer ${agent}`, "content-type": "application/json" },
+    body: { model, messages: [{ role: "user", content: "hi" }] },
+  }), 100);
   const pinned = ask("gpt-4o-mini"); const other = ask("gpt-5-expensive");
   check("the model Guard lets the pinned model through with the server's key", pinned.startsWith("200"), pinned);
   check("and refuses any other model", other.startsWith("403"), other);
@@ -1236,9 +1283,11 @@ async function shopKeyMounts() {
   check("the runtime's record key is a key made from it, not the key itself, readable by the runtime's own user (0644)", modeOf(recordFile) === "644" && readFileSync(recordFile, "utf8").trim() !== readFileSync(keyFile, "utf8").trim(), { mode: modeOf(recordFile) });
   const env = dk(["inspect", containerOf(`rt-${shop}`), "--format", "{{json .Config.Env}} {{.Config.User}}"]).out.trim();
   check("compose hands the runtime RECORD_KEY_FILE=/run/secrets/record_key", env.includes("RECORD_KEY_FILE=/run/secrets/record_key"), env.replace(/[A-Za-z0-9_]*TOKEN[^",]*/gu, "…").slice(0, 200));
-  const inside = nodeEval(`rt-${shop}`, "const fs=require('fs');const f=process.env.RECORD_KEY_FILE;let k='';try{k=fs.readFileSync(f,'utf8').trim()}catch(e){k='ERR '+e.code}console.log(JSON.stringify({uid:process.getuid(),readable:/^[0-9a-f]{64}$/.test(k),shopKey:fs.existsSync('/run/secrets/person-keys')}))").out.trim().split("\n").at(-1) ?? "{}";
-  const seen = (() => { try { return JSON.parse(inside); } catch { return { raw: inside }; } })();
-  check("inside the runtime: not root, its record key readable as 64 hex digits, and no copy of the shop's key", seen.uid > 0 && seen.readable === true && seen.shopKey === false, seen);
+  const ins = probeInspect(exec, `rt-${shop}`, { exists: ["/run/secrets/person-keys"], hex64EnvFile: "RECORD_KEY_FILE" });
+  const seen: { uid?: number; readable?: boolean; shopKey?: boolean; readErr?: string; raw?: string } = ins.error
+    ? { raw: ins.error }
+    : { uid: ins.uid, readable: ins.readable === true, shopKey: ins.exists["/run/secrets/person-keys"] === true, ...(ins.read_err ? { readErr: ins.read_err } : {}) };
+  check("inside the runtime: not root, its record key readable as 64 hex digits, and no copy of the shop's key", (seen.uid ?? 0) > 0 && seen.readable === true && seen.shopKey === false, seen);
   check("the runtime that read it is up and (healthy): in live mode it does not start without the file", healthy(`rt-${shop}`), dc(["ps", `rt-${shop}`]).out.trim().split("\n").at(-1));
   const panel = nodeEval("panel", `const fs=require('fs');const f='/run/secrets/person-keys/${shop}';try{const s=fs.statSync(f);console.log(JSON.stringify({uid:process.getuid(),owner:s.uid,mode:(s.mode&0o777).toString(8),readable:/^[0-9a-f]{64}$/.test(fs.readFileSync(f,'utf8').trim())}))}catch(e){console.log(JSON.stringify({error:e.code}))}`).out.trim().split("\n").at(-1) ?? "{}";
   const p = (() => { try { return JSON.parse(panel); } catch { return { raw: panel }; } })();
@@ -1260,7 +1309,7 @@ async function hostileRuntime() {
   // their addresses, looked up on the host (a DNS lookup, nothing sent to the services), then tried from inside by address
   const { lookup } = await import("node:dns/promises");
   for (const h of real) { const ip = await lookup(h, { family: 4 }).then((a) => a.address).catch(() => ""); attempt(`${h}:443 by its address ${ip}`, ip, 443); }
-  const dns = nodeEval(rt, "require('dns').promises.lookup('api.razorpay.com').then(a=>console.log('RESOLVED '+a.address)).catch(e=>console.log('ERR '+e.code))").out.trim().split("\n").at(-1) ?? "";
+  const dns = probeDns(exec, rt, "api.razorpay.com");
   tries["DNS lookup of api.razorpay.com from inside"] = dns;
   check(`hostile runtime: a DNS lookup of a provider's name from inside fails (no DNS way out) -> ${dns}`, /^ERR (ENOTFOUND|EAI_AGAIN|ESERVFAIL|ECONNREFUSED)$/u.test(dns), dns);
   const gateway = dk(["network", "inspect", `${PROJECT}_net-glow-salon`, "--format", "{{(index .IPAM.Config 0).Gateway}}"]).out.trim();
@@ -1270,12 +1319,13 @@ async function hostileRuntime() {
   attempt("the cloud metadata address 169.254.169.254:80", "169.254.169.254", 80);
   attempt("a public IPv6 address [2606:4700:4700::1111]:443", "2606:4700:4700::1111", 443);
   attempt(`the stand-ins' published port on the host (its own loopback)`, "127.0.0.1", hostPort("standins", 8790));
-  const sock = nodeEval(rt, "console.log(require('fs').existsSync('/var/run/docker.sock')?'PRESENT':'ABSENT')").out.trim();
+  const sockIns = probeInspect(exec, rt, { exists: ["/var/run/docker.sock"] });
+  const sock = sockIns.error ? sockIns.error : sockIns.exists["/var/run/docker.sock"] ? "PRESENT" : "ABSENT";
   check("hostile runtime: no Docker socket in the container", sock === "ABSENT", sock);
   // Guard as an open proxy: a request in absolute form for MinIO, and a call with MinIO's name in Host. Guard sends only to its one upstream, and only routes it lists.
   const agent = readSecret(rt, "agent_razorpay");
   // the request is written and the socket left open (a half-close before the answer can end the exchange); the answer is read until Guard closes it
-  const raw = (request: string) => nodeEval(rt, `const s=require('net').connect(8080,'g-glow-salon-razorpay',()=>s.write(${JSON.stringify(request)}));let d='';s.setTimeout(8000,()=>s.destroy());s.on('data',c=>{d+=c;if(/\\r\\n\\r\\n/.test(d)&&d.length>400)s.destroy()});s.on('close',()=>{const i=d.indexOf('\\r\\n\\r\\n');console.log((d.split('\\r\\n')[0]||'NO-ANSWER')+' | '+(i<0?'':d.slice(i+4,i+200)).replace(/\\s+/g,' '))});s.on('error',e=>console.log('ERR '+e.code))`).out.trim().split("\n").at(-1) ?? "";
+  const raw = (request: string) => probeRawTcp(exec, rt, { host: "g-glow-salon-razorpay", port: 8080, request });
   const absolute = raw(`GET http://minio:9000/geo-snaps/ HTTP/1.1\r\nHost: minio:9000\r\nAuthorization: Bearer ${agent}\r\nConnection: close\r\n\r\n`);
   check("hostile runtime: Guard does not fetch an absolute-form address for it (MinIO): it answers itself, and not with MinIO's answer", /^HTTP\/1\.1 [3-5]\d\d/u.test(absolute) && !/<\?xml|ListBucket|AccessDenied|MinIO/iu.test(absolute), absolute.slice(0, 200));
   const hostTrick = raw(`GET /v1/payment_links?reference_id=x HTTP/1.1\r\nHost: minio:9000\r\nAuthorization: Bearer ${agent}\r\nConnection: close\r\n\r\n`);
@@ -1586,9 +1636,14 @@ async function withoutWhatsApp() {
   // the push Guard's daily count per phone, on the real Guard: 51 well-formed pushes from the shop's runtime to one made-up phone. Each of the first 50 reaches the push
   // service (its 201 keeps the count: a 4xx would give it back); the 51st is refused by the Guard itself, before the push sender is asked
   const token = readSecret(`rt-${shop}`, "agent_push");
-  const flood = nodeEval(`rt-${shop}`, `(async()=>{const call={host:'fcm.googleapis.com',path:'/fcm/send/proof-count',sub:'c0ffee000001',ttl:60,urgency:'normal',vapid:'vapid t=a.b.c, k=AAAA',body:'AAAA'};const out=[];for(let i=0;i<51;i++){const r=await fetch('http://g-${shop}-push:8080/v1/push/customer',{method:'POST',headers:{authorization:'Bearer ${token}','content-type':'application/json'},body:JSON.stringify(call)});const t=await r.text();out.push(r.status+(r.status===403?':'+(/"reason_code":"([a-z_]+)"/.exec(t)||[])[1]:''));}console.log(JSON.stringify(out))})()`, 180_000).out.trim().split("\n").at(-1) ?? "[]";
-  let statuses: string[] = [];
-  try { statuses = JSON.parse(flood); } catch { statuses = []; }
+  const flood = probeHttpBatch(exec, `rt-${shop}`, {
+    count: 51,
+    method: "POST",
+    url: `http://g-${shop}-push:8080/v1/push/customer`,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: { host: "fcm.googleapis.com", path: "/fcm/send/proof-count", sub: "c0ffee000001", ttl: 60, urgency: "normal", vapid: "vapid t=a.b.c, k=AAAA", body: "AAAA" },
+  }, 180_000);
+  const statuses = flood.map((r) => (r.error ? r.error : `${r.status}${r.status === 403 ? `:${(/"reason_code":"([a-z_]+)"/u.exec(r.body) ?? [])[1] ?? ""}` : ""}`));
   const reached = (await pushesSeen()).filter((p) => p.path === "/fcm/send/proof-count").length;
   check("the push Guard counts on the real Guard: 50 pushes to one phone a day go (each reached the push service), the 51st is refused by the Guard's own count", statuses.length === 51 && statuses.slice(0, 50).every((x) => x === "201") && statuses[50] === "403:limit_exceeded" && reached === 50, { first: statuses[0], last: statuses[50], reached });
   results.withoutWhatsApp = { shop, pushes: (await pushesSeen()).length, record: record.length, ownerPushes: ownerSends.length, countCheck: { last: statuses[50], reached } };
@@ -1624,7 +1679,12 @@ async function licenceWindDown() {
   const rt = `rt-${shop}`;
   const st = () => control(shop, "/_standin/state");
   const agent = (k: string) => readSecret(rt, `agent_${k}`);
-  const call = (kind: string, method: string, path: string, body?: unknown) => { const r = nodeEval(rt, `fetch('http://g-${shop}-${kind}:8080${path}',{method:'${method}',headers:{authorization:'Bearer ${agent(kind)}','content-type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(async r=>console.log(JSON.stringify({status:r.status,body:await r.json().catch(()=>null)})))`); try { return JSON.parse(r.out.trim().split("\n").at(-1) ?? "{}") as { status: number; body: any }; } catch { return { status: 0, body: r.err.slice(0, 200) }; } };
+  const call = (kind: string, method: string, path: string, body?: unknown) => parseJsonBody(probeHttp(exec, rt, {
+    method,
+    url: `http://g-${shop}-${kind}:8080${path}`,
+    headers: { authorization: `Bearer ${agent(kind)}`, "content-type": "application/json" },
+    ...(body !== undefined ? { body } : {}),
+  }));
   const newLink = (ref: string) => call("razorpay", "POST", "/v1/payment_links", { amount: 20000, currency: "INR", description: "licence check", reference_id: ref });
   const insert = (ref: string) => call("calendar", "POST", `/calendar/v3/calendars/${encodeURIComponent(calendarOf(1))}/events`, { summary: "licence check", start: { dateTime: new Date(Date.now() + 30 * DAY_S * 1000).toISOString() }, end: { dateTime: new Date(Date.now() + 30 * DAY_S * 1000 + 1800_000).toISOString() }, extendedProperties: { private: { bookingRef: ref } } });
   const sendTo = (to: string) => call("whatsapp", "POST", `/v21.0/${phoneOf(1)}/messages`, { messaging_product: "whatsapp", to, type: "text", text: { body: "licence check" } });
