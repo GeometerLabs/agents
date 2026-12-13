@@ -2,10 +2,10 @@
   "schema": 1,
   "id": "distributor-invoices",
   "names": {
-    "en": "Distributor or wholesaler: invoice follow-up",
-    "hi": "डिस्ट्रीब्यूटर या थोक विक्रेता: बिल फ़ॉलो-अप",
-    "ml": "ഡിസ്ട്രിബ്യൂട്ടർ അല്ലെങ്കിൽ മൊത്തക്കച്ചവടം: ബിൽ ഫോളോ-അപ്പ്",
-    "kn": "ವಿತರಕರು ಅಥವಾ ಸಗಟು ವ್ಯಾಪಾರಿ: ಬಿಲ್ ಫಾಲೋ-ಅಪ್"
+    "en": "Unpaid bills follow-up (send from your own WhatsApp)",
+    "hi": "बाकी बिल फ़ॉलो-अप (अपने WhatsApp से भेजें)",
+    "ml": "അടയ്ക്കാനുള്ള ബില്ലുകൾ (നിങ്ങളുടെ WhatsApp വഴി)",
+    "kn": "ಬಾಕಿ ಬಿಲ್ಲುಗಳ ಫಾಲೋ-ಅಪ್ (ನಿಮ್ಮ WhatsApp ನಿಂದ)"
   },
   "template": "fees",
   "variant": "invoices",

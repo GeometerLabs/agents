@@ -1880,7 +1880,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `preset.clinic.prefill.services.1.names` | परामर्श | Consultation |  |
 | `preset.clinic.prefill.services.2.names` | फ़िज़ियोथेरेपी सत्र | Physiotherapy session |  |
 | `preset.clinic.prefill.services.3.names` | फ़ॉलो-अप विज़िट | Follow-up visit |  |
-| `preset.distributor-invoices.name` | डिस्ट्रीब्यूटर या थोक विक्रेता: बिल फ़ॉलो-अप | Distributor or wholesaler: invoice follow-up |  |
+| `preset.distributor-invoices.name` | बाकी बिल फ़ॉलो-अप (अपने WhatsApp से भेजें) | Unpaid bills follow-up (send from your own WhatsApp) |  |
 | `preset.hardware.name` | हार्डवेयर और बिजली का सामान, मेरे लिए एक रख दो | Hardware and electricals, keep one for me |  |
 | `preset.hardware.prefill.menu.1.names` | एलईडी बल्ब 9W | LED bulb 9W |  |
 | `preset.hardware.prefill.menu.2.names` | एक्सटेंशन बोर्ड 4-वे | Extension board 4-way |  |

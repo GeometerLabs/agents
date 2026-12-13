@@ -48,6 +48,9 @@ test("the first set is here: salon, clinic, tuition, music or dance or yoga, bak
   assert.deepEqual(presets.filter((p) => p.variant === "classes").map((p) => p.id), ["arts", "tuition"], "the two class trades use the Classes part of the Fees form");
   assert.deepEqual(presets.filter((p) => p.variant === "creditBook").map((p) => p.id), ["hardware-credit"], "the shop starter's credit book (24 Nov 2026) is the Fees form's credit variant");
   assert.deepEqual(presets.filter((p) => p.variant === "invoices").map((p) => p.id), ["distributor-invoices"], "B2B distributor invoice follow-up is the Fees form's invoices variant");
+  const invPreset = presets.find((p) => p.id === "distributor-invoices")!;
+  assert.match(invPreset.names.en, /Unpaid bills follow-up/u);
+  assert.match(invPreset.names.en, /send from your own WhatsApp/iu);
   assert.equal(presets.some((p) => p.id === "tiffin" || p.id === "hire"), false, "tiffin and equipment hire stay hidden until their form step exists");
   // the pickup hold (24 Nov 2026): the variant "hold" is the advance "none", and one goes only with the other
   assert.deepEqual(presets.filter((p) => p.variant === "hold").map((p) => p.id), ["hardware"]);

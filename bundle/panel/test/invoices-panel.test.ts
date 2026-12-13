@@ -114,9 +114,18 @@ test("words-invoices.ts has all four languages in their own script with no banne
     if (l !== "en") {
       assert.match(w.steps.business, script[l], `${l} uses its script`);
       assert.match(w.business.seed, script[l], `${l} seed label uses its script`);
+      assert.match(w.rules.scheduleOptions.before3, script[l], `${l} before3 uses its script`);
+      assert.match(w.rules.scheduleOptions.onDue, script[l], `${l} onDue uses its script`);
+      assert.match(w.rules.scheduleOptions.after5, script[l], `${l} after5 uses its script`);
+      assert.match(w.rules.scheduleOptions.after10, script[l], `${l} after10 uses its script`);
     } else {
       const flat = JSON.stringify(w);
       assert.doesNotMatch(flat, /\b(safe|safely|guarantee[ds]?|certified|100%|secure)\b/iu);
+      assert.equal(w.rules.deliveryManual, "Send from your own WhatsApp");
+      assert.equal(w.rules.deliveryWhatsapp, "Send automatically on WhatsApp");
+      assert.doesNotMatch(w.rules.deliveryManual, /API|one-tap/iu);
+      assert.equal(w.business.seed, "Paste bills from Tally or Excel (optional)");
+      assert.ok(w.business.seedHelp.includes("Rajesh Hardware, 9845011111, INV-101, 18500, 2026-12-15"));
     }
   }
 });
@@ -185,11 +194,74 @@ test("invoices form: parsing, Start without WhatsApp forces deliveryMode=manual,
   assert.match(bHtml, /name="companyName"/u);
   assert.match(bHtml, /name="gstin"/u);
   assert.match(bHtml, /name="seed"/u);
+  assert.ok(bHtml.includes("Paste bills from Tally or Excel (optional)"));
+  assert.ok(bHtml.includes("Rajesh Hardware, 9845011111, INV-101, 18500, 2026-12-15"));
+  assert.match(rHtml, /name="inv_sched_ui" value="1"/u);
+  assert.match(rHtml, /name="inv_sched_-3" checked/u);
+  assert.match(rHtml, /name="inv_sched_0" checked/u);
+  assert.match(rHtml, /name="inv_sched_5" checked/u);
+  assert.match(rHtml, /name="inv_sched_10" checked/u);
+  assert.ok(rHtml.includes("3 days before") && rHtml.includes("On the due date") && rHtml.includes("5 days after") && rHtml.includes("10 days after"));
   assert.match(rHtml, /name="deliveryMode"/u);
+  assert.ok(rHtml.includes("Send from your own WhatsApp") && rHtml.includes("Send automatically on WhatsApp"));
   assert.match(rHtml, /name="requireBatchApproval"/u);
   assert.doesNotMatch(bHtml + rHtml, /<script\b/iu);
   assert.match(summaryFees(ctx, built.settings).lines[0], /1 open bills/u);
   assert.ok(messageCeiling(ctx, built.settings, null).lines[0].includes("5"));
+
+  // Reminder schedule checkboxes: ticked subset, empty rejection, and reminder_schedule fallback
+  const dBox = newFeesDraft("d-box", "a1", feesTpl, example, NOW);
+  (dBox as any).fees.invoices = newInvoicesForm();
+  applyFeesBusiness(dBox, { name: "Kaveri Distributors" }, WORDS.en);
+  assert.deepEqual(applyFeesRules(dBox, {
+    dueDays: "15",
+    inv_sched_ui: "1",
+    "inv_sched_-3": "on",
+    inv_sched_0: "on",
+    inv_sched_10: "on",
+    reminderHour: "10",
+    maxReminders: "3",
+    maxInvoice: "500000",
+    deliveryMode: "manual",
+    requireBatchApproval: "on",
+    partAllowed: "on",
+    partMin: "100",
+    refund: "500",
+  }, WORDS.en).problems, []);
+  dBox.ownerNumber = "+919876543210";
+  const builtBox = buildFeesSettings(dBox, example) as any;
+  assert.ok(builtBox.ok, builtBox.errors?.join("; "));
+  assert.deepEqual(builtBox.settings.invoices.reminderScheduleDays, [-3, 0, 10]);
+
+  // Unchecking all boxes returns scheduleBad
+  const noneBox = applyFeesRules(dBox, {
+    dueDays: "15",
+    inv_sched_ui: "1",
+    reminderHour: "10",
+    maxReminders: "3",
+    maxInvoice: "500000",
+    deliveryMode: "manual",
+    requireBatchApproval: "on",
+    partAllowed: "on",
+    partMin: "100",
+    refund: "500",
+  }, WORDS.en);
+  assert.deepEqual(noneBox.problems, [INVOICES_WORDS.en.problems.scheduleBad]);
+
+  // Fallback to reminder_schedule when checkbox marker is absent
+  assert.deepEqual(applyFeesRules(dBox, {
+    dueDays: "15",
+    reminder_schedule: "-3, 0, 5",
+    reminderHour: "10",
+    maxReminders: "3",
+    maxInvoice: "500000",
+    deliveryMode: "manual",
+    requireBatchApproval: "on",
+    partAllowed: "on",
+    partMin: "100",
+    refund: "500",
+  }, WORDS.en).problems, []);
+  assert.deepEqual((buildFeesSettings(dBox, example) as any).settings.invoices.reminderScheduleDays, [-3, 0, 5]);
 });
 
 test("golive and wa-templates allow manual one-tap WhatsApp invoice shops without WhatsApp Guard or template checks", async () => {

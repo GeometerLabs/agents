@@ -38,7 +38,7 @@ export function partsOf(settings: Obj, lock: string): string[] {
   return [pathway];
 }
 
-/** The concrete Shop Desk module variant for each part this shop runs (e.g. fees -> invoices | creditBook | classes | fees; orders -> hold | orders). */
+/** The concrete variant for each part this shop runs (e.g. fees -> invoices | creditBook | classes | fees; orders -> hold | orders). */
 export function partVariantsOf(settings: Obj, lock: string): Record<string, PartVariant> {
   const pathway = lock.split("@")[0];
   const out: Record<string, PartVariant> = {};
@@ -215,7 +215,7 @@ export function partBlockFromForm(
       }
       const rawDelivery = (body.fees_invoices_delivery ?? "").trim().toLowerCase();
       if (rawDelivery !== "" && rawDelivery !== "manual" && rawDelivery !== "whatsapp") {
-        errors.push('Delivery mode must be "manual" (one-tap WhatsApp), "whatsapp", or empty (auto).');
+        errors.push('Delivery mode must be "manual" (send from your own WhatsApp), "whatsapp" (send automatically), or empty.');
       }
       const requireBatchApproval = body.fees_invoices_approval === "off" || body.fees_invoices_approval === "false" ? false : true;
       const rows = trimLines(body.fees_invoices_seed);
@@ -224,7 +224,7 @@ export function partBlockFromForm(
       const seenNo = new Set<string>();
       rows.forEach((line, i) => {
         const x = invoiceLine(line);
-        if (!x) { errors.push(`Invoice line ${i + 1}: write Buyer, Phone, Invoice No, Amount, YYYY-MM-DD (for example: Balaji Hardware, 98450 12345, INV-101, 18500, 2026-12-20).`); return; }
+        if (!x) { errors.push(`Bill line ${i + 1}: write one bill per line like Rajesh Hardware, 9845011111, INV-101, 18500, 2026-12-15.`); return; }
         const phone = normalizePhone(x.buyerPhone);
         if (!phone) { errors.push(`Invoice line ${i + 1}: phone number "${x.buyerPhone}" is not valid.`); return; }
         if (!/^\d{1,8}$/u.test(x.amount) || Number(x.amount) < 1 || (Number.isFinite(maxInvoiceInr) && Number(x.amount) > maxInvoiceInr)) {

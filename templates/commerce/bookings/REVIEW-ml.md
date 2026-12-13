@@ -1927,7 +1927,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `preset.clinic.prefill.services.1.names` | കൺസൾട്ടേഷൻ | Consultation |  |
 | `preset.clinic.prefill.services.2.names` | ഫിസിയോതെറാപ്പി സെഷൻ | Physiotherapy session |  |
 | `preset.clinic.prefill.services.3.names` | ഫോളോ-അപ്പ് സന്ദർശനം | Follow-up visit |  |
-| `preset.distributor-invoices.name` | ഡിസ്ട്രിബ്യൂട്ടർ അല്ലെങ്കിൽ മൊത്തക്കച്ചവടം: ബിൽ ഫോളോ-അപ്പ് | Distributor or wholesaler: invoice follow-up |  |
+| `preset.distributor-invoices.name` | അടയ്ക്കാനുള്ള ബില്ലുകൾ (നിങ്ങളുടെ WhatsApp വഴി) | Unpaid bills follow-up (send from your own WhatsApp) |  |
 | `preset.hardware.name` | ഹാർഡ്‌വെയറും ഇലക്ട്രിക്കൽസും, എനിക്കായി ഒന്ന് മാറ്റിവയ്ക്കൂ | Hardware and electricals, keep one for me |  |
 | `preset.hardware.prefill.menu.1.names` | എൽഇഡി ബൾബ് 9W | LED bulb 9W |  |
 | `preset.hardware.prefill.menu.2.names` | എക്സ്റ്റൻഷൻ ബോർഡ് 4-വേ | Extension board 4-way |  |

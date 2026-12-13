@@ -1927,7 +1927,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `preset.clinic.prefill.services.1.names` | ಸಮಾಲೋಚನೆ | Consultation |  |
 | `preset.clinic.prefill.services.2.names` | ಫಿಸಿಯೋಥೆರಪಿ ಸೆಷನ್ | Physiotherapy session |  |
 | `preset.clinic.prefill.services.3.names` | ಫಾಲೋ-ಅಪ್ ಭೇಟಿ | Follow-up visit |  |
-| `preset.distributor-invoices.name` | ವಿತರಕರು ಅಥವಾ ಸಗಟು ವ್ಯಾಪಾರಿ: ಬಿಲ್ ಫಾಲೋ-ಅಪ್ | Distributor or wholesaler: invoice follow-up |  |
+| `preset.distributor-invoices.name` | ಬಾಕಿ ಬಿಲ್ಲುಗಳ ಫಾಲೋ-ಅಪ್ (ನಿಮ್ಮ WhatsApp ನಿಂದ) | Unpaid bills follow-up (send from your own WhatsApp) |  |
 | `preset.hardware.name` | ಹಾರ್ಡ್‌ವೇರ್ ಮತ್ತು ಎಲೆಕ್ಟ್ರಿಕಲ್ಸ್, ನನಗಾಗಿ ಒಂದನ್ನು ಇಡಿ | Hardware and electricals, keep one for me |  |
 | `preset.hardware.prefill.menu.1.names` | ಎಲ್ಇಡಿ ಬಲ್ಬ್ 9W | LED bulb 9W |  |
 | `preset.hardware.prefill.menu.2.names` | ಎಕ್ಸ್‌ಟೆನ್ಶನ್ ಬೋರ್ಡ್ 4-ವೇ | Extension board 4-way |  |

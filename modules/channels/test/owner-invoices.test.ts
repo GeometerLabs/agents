@@ -15,6 +15,7 @@ import { openOwnerAccess } from "../owner-access.ts";
 import { OWNER_COOKIE, csrfFor } from "../owner-session.ts";
 import { ownerPage } from "../owner-page.ts";
 import { OWNER_INVOICES_WORDS } from "../owner-invoices.ts";
+import { esc } from "../../core/html.ts";
 import { LANGUAGES } from "../../language/languages.ts";
 import type { PagesFile } from "../pages-file.ts";
 
@@ -203,7 +204,7 @@ test("ownerPage renders invoices section cleanly in all 4 languages, escapes HTM
     assert.ok(page.includes(w.title) && page.includes(w.modeManual) && page.includes(w.prepare), `${language}: summary bar`);
     assert.ok(page.includes("₹23,500") && page.includes("29ABCDE1234F1Z5"), `${language}: totals and GSTIN`);
     assert.ok(page.includes('name="action" value="invoice_prepare"') && page.includes(`name="digest" value="${D("1")}"`), `${language}: prepare form`);
-    assert.ok(page.includes(w.approveBatch) && page.includes('name="action" value="invoice_approve"') && page.includes(`name="case" value="batch-1"`), `${language}: pending batch`);
+    assert.ok(page.includes(esc(w.approveBatch)) && page.includes('name="action" value="invoice_approve"') && page.includes(`name="case" value="batch-1"`), `${language}: pending batch`);
     assert.ok(page.includes(`action="${SERVER}/owner/send"`) && page.includes('name="action" value="invoice_send"'), `${language}: one-tap /send form`);
     assert.ok(page.includes(w.ready) && page.includes(w.sendOnWa), `${language}: ready row`);
     assert.ok(page.includes(w.tapped) && page.includes(w.sendAgain), `${language}: tapped row`);
@@ -224,10 +225,16 @@ test("ownerPage renders invoices section cleanly in all 4 languages, escapes HTM
     assert.ok(!page.includes('id="onetap-h"'), `${language}: no duplicate generic section for invoice_reminder`);
   }
 
-  // Delivery mode "whatsapp" shows Automatic WhatsApp pill
+  // Delivery mode "whatsapp" shows plain automatic pill, and English copy stays free of technical jargon
+  const enPage = ownerPage({ base: `${SERVER}/owner`, language: "en", view: baseView(), relayAsks: [] });
+  assert.ok(enPage.includes("Unpaid bills") && enPage.includes("Today&#39;s reminder list") && enPage.includes("Approve today&#39;s list"));
+  assert.ok(enPage.includes("Send from your own WhatsApp") && enPage.includes("Paste bills from Tally or Excel"));
+  assert.ok(enPage.includes("Rajesh Hardware, 9845011111, INV-101, 18500, 2026-12-15"));
+  assert.ok(!enPage.includes("One-tap WhatsApp") && !enPage.includes("Approve batch") && !enPage.includes("Import CSV"));
+
   const autoView = baseView({ invoices: sampleInvoices({ deliveryMode: "whatsapp", sendQueue: [] }), oneTap: [] });
   const autoPage = ownerPage({ base: `${SERVER}/owner`, language: "en", view: autoView, relayAsks: [] });
-  assert.ok(autoPage.includes("Automatic WhatsApp") && !autoPage.includes("One-tap WhatsApp"));
+  assert.ok(autoPage.includes("Sent automatically on WhatsApp") && !autoPage.includes("Send from your own WhatsApp"));
 });
 
 test("generic reusable oneTapSection renders non-invoice oneTap items and skips invoice_reminder items", () => {

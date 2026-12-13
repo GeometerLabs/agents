@@ -120,8 +120,11 @@ test("the parts page is in four languages, lists the parts, marks the carried on
   }
   const cEn = { lang: "en" as const, csrf: "t", w: { common: { back: "back" } } } as never;
   const withFeesAddable = partsPage(cEn, { id: "ganesh", name: "Ganesh", parts: ["orders"], variants: { orders: "hold" }, carried: "orders", addable: [{ part: "fees", block: "{}" }] });
-  assert.match(withFeesAddable, /value="invoices"/u, "invoice follow-up option offered when adding fees part");
+  assert.ok(withFeesAddable.includes("What this shop does") && withFeesAddable.includes("Start with what they need most. Add more later."));
+  assert.ok(!withFeesAddable.includes("Shop Desk modules") && !withFeesAddable.includes("One-tap WhatsApp"));
+  assert.match(withFeesAddable, /value="invoices"[^>]*>Unpaid bills/u, "unpaid bills option offered when adding fees part");
   assert.match(withFeesAddable, /name="fees_invoices_seed"/u);
   assert.match(withFeesAddable, /name="fees_invoices_delivery"/u);
+  assert.ok(withFeesAddable.includes("Send from your own WhatsApp") && withFeesAddable.includes("Send automatically on WhatsApp"));
   assert.doesNotMatch(withFeesAddable, /<script\b/iu);
 });

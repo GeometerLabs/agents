@@ -7,7 +7,7 @@ import { batchName } from "../../templates/education/fees/src/settings.ts";
 import type { Settings } from "../../templates/education/fees/src/settings.ts";
 import type { FeesReport } from "../../templates/education/fees/report/data.ts";
 import type { FeesForm } from "./fees.ts";
-import { MAX_BATCHES } from "./fees.ts";
+import { INVOICE_SCHEDULE_PRESETS, MAX_BATCHES } from "./fees.ts";
 import { html, raw } from "./html.ts";
 import type { Raw } from "./html.ts";
 import { languageOptions } from "../../templates/commerce/bookings/demo/personalise.ts";
@@ -114,7 +114,7 @@ function invoicesBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | stri
   ${h.text(b.companyName, "companyName", inv.companyName, { max: 80, help: b.companyNameHelp })}
   ${h.text(b.gstin, "gstin", inv.gstin, { max: 30, help: b.gstinHelp })}
   ${h.text(b.address, "address", f.address, { max: 120 })}
-  <label class="field"><span>${b.seed}</span><textarea name="seed" rows="8" autocomplete="off" spellcheck="false" placeholder="Balaji Hardware, 98450 12345, INV-101, 18500, 2026-12-20">${inv.seed}</textarea><p class="help">${b.seedHelp}</p></label>
+  <label class="field"><span>${b.seed}</span><textarea name="seed" rows="8" autocomplete="off" spellcheck="false" placeholder="Rajesh Hardware, 9845011111, INV-101, 18500, 2026-12-15">${inv.seed}</textarea><p class="help">${b.seedHelp}</p></label>
   <p class="note">${b.numbersNote}</p>
   ${back}${next}</form>`;
 }
@@ -124,9 +124,19 @@ function invoicesRulesBody(c: Ctx, d: Draft, action: string, back: Raw | string,
   const r = invoicesWords(c.w).rules;
   const f = feesOf(d);
   const inv = f.invoices!;
+  const parsedDays = inv.scheduleDays.split(",").map((x) => x.trim()).filter((x) => /^-?\d{1,3}$/u.test(x)).map(Number);
+  const selectedDays = new Set(parsedDays);
+  const presetSet = new Set<number>(INVOICE_SCHEDULE_PRESETS);
+  const extraDays = parsedDays.filter((day) => !presetSet.has(day));
+  const scheduleBoxes: ReadonlyArray<readonly [number, string]> = [
+    [-3, r.scheduleOptions.before3],
+    [0, r.scheduleOptions.onDue],
+    [5, r.scheduleOptions.after5],
+    [10, r.scheduleOptions.after10],
+  ];
   return html`<form method="post" action="${action}">${h.csrf}
   ${h.text(r.dueDays, "dueDays", inv.dueDays, { mode: "numeric", max: 4 })}
-  ${h.text(r.scheduleDays, "scheduleDays", inv.scheduleDays, { max: 80, help: r.scheduleDaysHelp })}
+  <div class="field"><span>${r.scheduleDays}</span><input type="hidden" name="inv_sched_ui" value="1">${extraDays.length > 0 ? html`<input type="hidden" name="inv_sched_extra" value="${extraDays.join(", ")}">` : ""}<div class="days">${scheduleBoxes.map(([day, label]) => html`<label><input type="checkbox" name="inv_sched_${day}" ${selectedDays.has(day) ? raw("checked") : ""}> ${label}</label>`)}</div><p class="help">${r.scheduleDaysHelp}</p></div>
   <div class="row">${h.text(r.hour, "reminderHour", f.reminderHour, { mode: "numeric", max: 3 })}${h.text(r.maxReminders, "maxReminders", inv.maxReminders, { mode: "numeric", max: 3 })}</div>
   ${h.text(r.maxInvoice, "maxInvoice", inv.maxInvoice, { mode: "numeric", max: 12, help: r.maxInvoiceHelp })}
   <label class="field"><span>${r.deliveryMode}</span><select name="deliveryMode">

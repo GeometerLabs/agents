@@ -286,6 +286,9 @@ export function newCreditForm(): NonNullable<FeesForm["credit"]> {
   return { people: "", every: String(CREDIT_DEFAULT_EVERY_DAYS), most: String(CREDIT_DEFAULT_MAX_INR), limit: "" };
 }
 
+/** Standard reminder-schedule checkbox days rendered in the Operator panel (`inv_sched_-3`, `inv_sched_0`, `inv_sched_5`, `inv_sched_10`). */
+export const INVOICE_SCHEDULE_PRESETS = [-3, 0, 5, 10] as const;
+
 /** A new invoice follow-up form: empty seed bills, with the template's defaults (the preset "invoices" makes a draft one). */
 export function newInvoicesForm(): InvoicesForm {
   return {
@@ -361,7 +364,16 @@ function applyInvoicesRules(draft: Draft, body: Body, w: Words): StepResult {
   const deliveryOk = rawDelivery === "" || rawDelivery === "manual" || rawDelivery === "whatsapp";
   const deliveryMode: InvoicesForm["deliveryMode"] = rawDelivery === "manual" || rawDelivery === "whatsapp" ? rawDelivery : "";
   const dueDays = text(body.dueDays, 4);
-  const scheduleDays = text(body.scheduleDays, 80);
+  const hasSchedBoxes = body.inv_sched_ui === "1" || INVOICE_SCHEDULE_PRESETS.some((d) => body[`inv_sched_${d}`] !== undefined);
+  let scheduleDays: string;
+  if (hasSchedBoxes) {
+    const ticked = INVOICE_SCHEDULE_PRESETS.filter((d) => body[`inv_sched_${d}`] === "on");
+    const extra = text(body.inv_sched_extra, 80).split(",").map((d) => d.trim()).filter((d) => d !== "");
+    const combined = [...new Set([...ticked.map(String), ...extra])];
+    scheduleDays = combined.join(", ");
+  } else {
+    scheduleDays = text(body.scheduleDays ?? body.reminder_schedule ?? body.inv_sched_day, 80);
+  }
   const reminderHour = text(body.reminderHour, 3);
   const maxReminders = text(body.maxReminders, 3);
   const maxInvoice = text(body.maxInvoice, 12).replace(/[₹\s,]/gu, "");
@@ -622,18 +634,18 @@ export function feesLimitLines(draft: Draft, example: Settings, language: Langua
       ? "Payments are confirmed by the payment gateway."
       : "Payments (UPI, NEFT, or cash) are confirmed only when the owner marks them received.";
     const mode = inv.deliveryMode === "manual"
-      ? "Reminders use one-tap WhatsApp from the owner's phone (no WhatsApp API required)."
+      ? "Reminders are sent from your own WhatsApp."
       : inv.deliveryMode === "whatsapp"
-        ? "Reminders send through the shop's WhatsApp Business API."
-        : "Reminders send automatically when WhatsApp is connected, or via one-tap WhatsApp otherwise.";
+        ? "Reminders are sent automatically on WhatsApp."
+        : "Reminders are sent automatically when WhatsApp is connected, otherwise from your own WhatsApp.";
     return [
       paid,
       mode,
-      inv.requireBatchApproval ? "Each daily follow-up batch waits for owner approval before sending." : "Daily follow-up batches send on schedule without manual approval.",
-      `Reminder schedule: days ${days} relative to due date at ${inv.reminderHour}:00, up to ${inv.maxRemindersPerInvoice} reminders per bill.`,
-      `Max invoice amount: ${formatInr(inv.maxInvoiceInr)}.`,
+      inv.requireBatchApproval ? "Today's reminder list waits for owner approval before sending." : "Daily reminders send on schedule without owner approval.",
+      `Reminder schedule: days ${days} around due date at ${inv.reminderHour}:00, up to ${inv.maxRemindersPerInvoice} reminders per bill.`,
+      `Max bill amount: ${formatInr(inv.maxInvoiceInr)}.`,
       `Refunds up to ${formatInr(settings.refund.limitInr)} without asking; above that, the owner approves.`,
-      `Open bills at setup: ${inv.seed.length}.`,
+      `Unpaid bills at setup: ${inv.seed.length}.`,
     ];
   }
   return limitLinesOf(limitsOf(settings), language);
