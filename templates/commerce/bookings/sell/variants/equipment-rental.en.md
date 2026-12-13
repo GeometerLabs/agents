@@ -101,9 +101,9 @@ Don't promise a helper for each machine until Geometer says it is ready.
 
 ## 6. Price
 
-The three payments are as in section 6 of the main guide: Geometer's plan (a rental centre takes a deposit, so it is Business, ₹299 per live shop per month before GST), the shop's price to you, and the setup you keep. What is different:
+The three payments are as in section 6 of the main guide: Geometer's plan (a rental centre takes a deposit, so it is Business, ₹399 per live shop per month before GST), the shop's price to you, and the setup you keep. What is different:
 
-1. **The shop's price: a starting point; you decide.** Near ₹999 for one machine, near ₹1,499 for a bigger centre. The setup is ₹1,999 to ₹2,999.
+1. **The shop's price: a starting point; you decide.** Near ₹1,200 for one machine, near ₹2,000 for a bigger centre. The setup is ₹2,000 to ₹3,500.
 2. **Rental is seasonal.** Before you sign, agree with the owner whether the price is every month or only for the months the helper is on, and write it in the shop terms. A shop counts for a month when it was live on 15 or more days, so a month with fewer live days is not counted; write that in the shop terms too.
 3. **One helper books one thing at a time.** For a centre with several machines, the price is for the centre, one shop, however many helpers it has. If it is a very busy centre, has branches, or runs 3 or more services together, it is Operations, ₹999 a month: ask Geometer's support before you quote.
 4. **Money flow only,** as in the main guide. Never say how much anyone will make.

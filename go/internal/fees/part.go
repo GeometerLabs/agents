@@ -37,6 +37,15 @@ func (a *Agent) ClaimOwner(m messaging.InboundMessage) runtime.Claim {
 	if g := ownerCommand.FindStringSubmatch(m.Text); g != nil && a.holdsRequest(strings.ToLower(g[2])) {
 		return runtime.ClaimCommand
 	}
+	if a.invoices() {
+		low := strings.ToLower(strings.TrimSpace(m.Text))
+		if strings.HasPrefix(replyID, "inv-approve:") || invApproveRe.MatchString(m.Text) || invDisputeRe.MatchString(m.Text) || invClearRe.MatchString(m.Text) || invPaidRe.MatchString(m.Text) || invRefundRe.MatchString(m.Text) || invAddRe.MatchString(m.Text) {
+			return runtime.ClaimCommand
+		}
+		if low == "due today" || low == "queue reminders" || low == "overdue" || strings.HasPrefix(low, "csv\n") || strings.HasPrefix(low, "import csv\n") {
+			return runtime.ClaimCommand
+		}
+	}
 	if a.credit() {
 		if strings.HasPrefix(replyID, creditAskButton) && a.store.creditOf(false).byRef(strings.TrimPrefix(replyID, creditAskButton)) != nil {
 			return runtime.ClaimCommand
@@ -99,7 +108,10 @@ func (a *Agent) creditTakes(text string) bool {
 // ClaimCustomer: someone in the credit book, or a parent with fees: open with them; their yes or no, a payment, a refund or a STOP read by the centre's rules is about it. The
 // centre takes no customer it has never met (a new customer is the shop's other parts').
 func (a *Agent) ClaimCustomer(m messaging.InboundMessage) runtime.Claim {
-	if a.creditAccountOf(m.From) == nil && len(a.store.duesOf(m.From)) == 0 && !a.creditPerson(m.From) {
+	if a.invoices() && m.Reply != nil && (strings.HasPrefix(m.Reply.ID, "inv-paid:") || strings.HasPrefix(m.Reply.ID, "inv-dispute:")) {
+		return runtime.ClaimCommand
+	}
+	if a.creditAccountOf(m.From) == nil && len(a.store.duesOf(m.From)) == 0 && !a.creditPerson(m.From) && !a.invoiceBuyer(m.From) {
 		return runtime.ClaimNone
 	}
 	if m.Reply != nil && intentFromReply(m.Reply.ID) != nil {
@@ -140,10 +152,28 @@ func (a *Agent) creditPerson(phone string) bool {
 	return false
 }
 
-// OwnsCase: a fee (f-3), a request (q-2), a credit account (c-4), a parent (p- and 12 hex digits, the owner page's send_link and revoke_link), anything the centre's own
+func (a *Agent) invoiceBuyer(phone string) bool {
+	if !a.invoices() {
+		return false
+	}
+	if st := a.store.invoicesOf(false); st != nil && len(st.openForBuyer(phone)) > 0 {
+		return true
+	}
+	for _, seed := range a.settings.Invoices.Seed {
+		if seed.BuyerPhone == phone {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnsCase: a fee (f-3), a request (q-2), a credit account (c-4), an invoice (inv-1), an invoice batch (batch-1 or batch-1:inv-1), a parent (p- and 12 hex digits, the owner page's send_link and revoke_link), anything the centre's own
 // owner page lists, and with Classes a doubt (d-3) or a class session's case.
 func (a *Agent) OwnsCase(ref string) bool {
 	if feeRef.MatchString(ref) || parentRefRe.MatchString(ref) || (a.credit() && a.store.creditOf(false).byRef(ref) != nil) {
+		return true
+	}
+	if a.invoices() && (invCaseRefRe.MatchString(ref) || invBatchCaseRefRe.MatchString(ref) || invSendCaseRefRe.MatchString(ref) || ref == "invoices") {
 		return true
 	}
 	for _, x := range ownerItems(a.settings, a.store) {
@@ -155,8 +185,11 @@ func (a *Agent) OwnsCase(ref string) bool {
 }
 
 var (
-	parentRefRe = regexp.MustCompile(`^p-[0-9a-f]{12}$`)
-	doubtRefRe  = regexp.MustCompile(`^d-\d+$`)
+	parentRefRe       = regexp.MustCompile(`^p-[0-9a-f]{12}$`)
+	doubtRefRe        = regexp.MustCompile(`^d-\d+$`)
+	invCaseRefRe      = regexp.MustCompile(`^inv-\d+$`)
+	invBatchCaseRefRe = regexp.MustCompile(`^batch-\d+$`)
+	invSendCaseRefRe  = regexp.MustCompile(`^batch-\d+:inv-\d+$`)
 )
 
 // TakesChannel: a fee's page pays or says it paid.
@@ -176,7 +209,7 @@ func (a *Agent) PartMessaging() messaging.Messaging { return a.msg }
 // HoldsCase: the number holds a fee or a credit account of this centre, or the credit book names it (its account opens on the centre's first step, and until the person's
 // yes the book's gate decides what they hear).
 func (a *Agent) HoldsCase(conversation string) bool {
-	return a.holdsCase(conversation) || a.creditPerson(conversation)
+	return a.holdsCase(conversation) || a.creditPerson(conversation) || a.invoiceBuyer(conversation)
 }
 
 // NamesCase: a parent's or a stranger's typed words name one of this centre's fees, read as onMessage reads them for onCaseAsked (the word form "fee 3" only when the rules

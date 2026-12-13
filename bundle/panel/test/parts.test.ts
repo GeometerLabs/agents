@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { addPart, addable, exampleBlock, openCasesOf, partsOf, removePart } from "../parts.ts";
+import { addPart, addable, exampleBlock, openCasesOf, partBlockFromForm, partsOf, partVariantsOf, removePart } from "../parts.ts";
 import { partsLinkWord, partsPage } from "../views-parts.ts";
 import { partsLimitFor, partsProblem } from "../../lib/parts-limit.ts";
 import { validateSettings } from "../../../templates/commerce/parts/src/settings.ts";
@@ -80,6 +80,30 @@ test("taking a part out: only when none of its cases is open, never the carried 
   assert.ok(out.ok);
   assert.deepEqual(partsOf(out.settings, out.lock), ["fees", "orders"]);
   assert.ok(!removePart({ settings: credit, lock: "fees@0.2.0", part: "fees", openCases: 0 }).ok, "a single-template shop has no part to take out");
+  // invoice terminal states count as finished; open and disputed count as open
+  assert.equal(openCasesOf({ "fees:paid_verified": 3, "fees:paid_owner_marked": 2, "fees:waived": 1, "fees:cancelled": 1 }, "fees"), 0);
+  assert.equal(openCasesOf({ "fees:open": 2, "fees:disputed": 1, "fees:paid_verified": 5 }, "fees"), 3);
+});
+
+test("adding a fees part configured as Invoice follow-up via partBlockFromForm builds a valid composable Shop Desk shop", () => {
+  const feesEx = exampleBlock("fees", read("../../../templates/education/fees/settings/bright-tuition-upi.example.json"));
+  const invForm = partBlockFromForm("fees", {
+    fees_mode: "invoices",
+    fees_invoices_company: "Ganesh Electricals Wholesale",
+    fees_invoices_gstin: "29ABCDE1234F1Z5",
+    fees_invoices_seed: "Balaji Hardware, 98450 11111, INV-101, 18500, 2026-12-20",
+    fees_invoices_delivery: "manual",
+    fees_invoices_max_inr: "500000",
+  }, feesEx, ["en", "hi", "ml", "kn"]);
+  assert.ok(invForm.ok, invForm.ok ? "" : invForm.errors.join("; "));
+  const added = addPart({ settings: hold, lock: "orders@0.2.0", part: "fees", block: invForm.block });
+  assert.ok(added.ok, added.ok ? "" : added.errors.join("; "));
+  const checked = validateSettings(added.settings);
+  assert.ok(checked.ok, checked.ok ? "" : checked.errors.join("; "));
+  assert.equal(checked.settings.parts[1].settings.invoices.companyName, "Ganesh Electricals Wholesale");
+  assert.equal(checked.settings.parts[1].settings.invoices.deliveryMode, "manual");
+  assert.equal(checked.settings.parts[1].settings.invoices.seed.length, 1);
+  assert.deepEqual(partVariantsOf(added.settings, added.lock), { orders: "hold", fees: "invoices" });
 });
 
 test("the parts page is in four languages, lists the parts, marks the carried one, and offers only what can be added", () => {
@@ -87,11 +111,17 @@ test("the parts page is in four languages, lists the parts, marks the carried on
   assert.ok(made.ok);
   for (const lang of LANGUAGES) {
     const c = { lang, csrf: "t", w: { common: { back: "back" } } } as never;
-    const page = partsPage(c, { id: "lakshmi", name: "Sri Lakshmi Hardware", parts: partsOf(made.settings, made.lock), carried: "fees", addable: [{ part: "stock-orders", block: "{}" }], limit: 3 });
+    const page = partsPage(c, { id: "lakshmi", name: "Sri Lakshmi Hardware", parts: partsOf(made.settings, made.lock), variants: partVariantsOf(made.settings, made.lock), carried: "fees", addable: [{ part: "stock-orders", block: "{}" }], limit: 3 });
     assert.match(page, /action="\/shops\/lakshmi\/parts\/add"/u);
     assert.match(page, /name="part" value="stock-orders"/u);
     assert.match(page, /action="\/shops\/lakshmi\/parts\/remove"[^]*name="part" value="orders"/u, "the hold can be taken out");
     assert.doesNotMatch(page, /name="part" value="fees"><button/u, "the carried credit book has no remove button");
     assert.ok(partsLinkWord(lang).length > 0);
   }
+  const cEn = { lang: "en" as const, csrf: "t", w: { common: { back: "back" } } } as never;
+  const withFeesAddable = partsPage(cEn, { id: "ganesh", name: "Ganesh", parts: ["orders"], variants: { orders: "hold" }, carried: "orders", addable: [{ part: "fees", block: "{}" }] });
+  assert.match(withFeesAddable, /value="invoices"/u, "invoice follow-up option offered when adding fees part");
+  assert.match(withFeesAddable, /name="fees_invoices_seed"/u);
+  assert.match(withFeesAddable, /name="fees_invoices_delivery"/u);
+  assert.doesNotMatch(withFeesAddable, /<script\b/iu);
 });

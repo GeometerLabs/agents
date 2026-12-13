@@ -7,12 +7,21 @@
 //   * REMOVE. Only from a parts shop, never its last part, never the carried part (the shop's history from before it had parts is read as that part's), and never a part that
 //     still has cases open (the runtime's own count of them, by state; a state this does not know as finished counts as open). The removed part's saved state stays in the
 //     shop's store and its lines in the record: nothing of its history is thrown away. A shop left with one part stays a parts shop.
-import { PART_TEMPLATES, asParts, isPartName, validateSettings } from "../../templates/commerce/parts/src/settings.ts";
-import type { PartName } from "../../templates/commerce/parts/src/settings.ts";
+import { PART_TEMPLATES, asParts, isPartName, partVariantOf, validateSettings } from "../../templates/commerce/parts/src/settings.ts";
+import type { PartName, PartVariant } from "../../templates/commerce/parts/src/settings.ts";
 import type { Language } from "../../modules/language/languages.ts";
 import { pathwayVersion as partsVersion } from "../../templates/commerce/parts/server/config.ts";
+import { parseJoined } from "../../templates/education/fees/src/joining.ts";
+import {
+  INVOICE_DEFAULT_DUE_DAYS,
+  INVOICE_DEFAULT_MAX_INR,
+  INVOICE_DEFAULT_MAX_REMINDERS,
+  INVOICE_DEFAULT_REMINDER_HOUR,
+  INVOICE_DEFAULT_REMINDER_SCHEDULE,
+  INVOICE_MAX_SEED_COUNT,
+} from "../../templates/education/fees/src/settings.ts";
 import { partsProblem } from "../lib/parts-limit.ts";
-import { idsFrom } from "./fees.ts";
+import { idsFrom, invoiceLine } from "./fees.ts";
 import { menuLine, slotLine } from "./orders.ts";
 import { normalizePhone } from "./setup.ts";
 
@@ -27,6 +36,20 @@ export function partsOf(settings: Obj, lock: string): string[] {
   const pathway = lock.split("@")[0];
   if (pathway === "parts") return isObj(settings.parts) ? Object.keys(settings.parts) : [];
   return [pathway];
+}
+
+/** The concrete Shop Desk module variant for each part this shop runs (e.g. fees -> invoices | creditBook | classes | fees; orders -> hold | orders). */
+export function partVariantsOf(settings: Obj, lock: string): Record<string, PartVariant> {
+  const pathway = lock.split("@")[0];
+  const out: Record<string, PartVariant> = {};
+  if (pathway === "parts" && isObj(settings.parts)) {
+    for (const [name, block] of Object.entries(settings.parts)) {
+      if (isPartName(name)) out[name] = partVariantOf(name, block);
+    }
+  } else if (isPartName(pathway)) {
+    out[pathway] = partVariantOf(pathway, settings);
+  }
+  return out;
 }
 
 /** The templates that could be added to this shop. */
@@ -60,7 +83,7 @@ export function addPart(o: { settings: Obj; lock: string; part: string; block: u
 /** The states a part's cases end in, by template: any other state is a case still open (the runtime's /status counts them as "<part>:<state>"). */
 const FINISHED: Record<PartName, readonly string[]> = {
   orders: ["completed", "cancelled", "expired"],
-  fees: ["paid", "waived", "closed", "cancelled"],
+  fees: ["paid", "paid_verified", "paid_owner_marked", "waived", "closed", "cancelled"],
   "stock-orders": ["received", "cancelled", "declined", "closed", "done"],
 };
 
@@ -157,7 +180,85 @@ export function partBlockFromForm(
   }
 
   if (part === "fees") {
-    const mode = body.fees_mode === "batches" ? "batches" : "credit";
+    const mode = body.fees_mode === "invoices" ? "invoices" : body.fees_mode === "batches" ? "batches" : "credit";
+    if (mode === "invoices") {
+      const companyName = (body.fees_invoices_company ?? "").trim();
+      const gstin = (body.fees_invoices_gstin ?? "").trim();
+      const rawDueDays = (body.fees_invoices_due_days ?? "").trim();
+      const dueDays = rawDueDays === "" ? INVOICE_DEFAULT_DUE_DAYS : Number(rawDueDays);
+      if (rawDueDays !== "" && (!/^\d{1,3}$/u.test(rawDueDays) || dueDays < 0 || dueDays > 180)) {
+        errors.push("Default due days must be a whole number from 0 to 180.");
+      }
+      const rawSched = (body.fees_invoices_schedule ?? "").trim();
+      const schedParts = rawSched === "" ? [...INVOICE_DEFAULT_REMINDER_SCHEDULE] : rawSched.split(",").map((d) => d.trim()).filter((d) => d !== "").map(Number);
+      const schedValid = rawSched === "" || (
+        rawSched.split(",").map((d) => d.trim()).filter((d) => d !== "").every((d) => /^-?\d{1,3}$/u.test(d))
+        && schedParts.length >= 1 && schedParts.length <= 12
+        && schedParts.every((n) => n >= -30 && n <= 120)
+        && new Set(schedParts).size === schedParts.length
+      );
+      if (!schedValid) errors.push("Reminder schedule must be 1 to 12 unique whole offsets from -30 to 120 (for example: -3, 0, 5, 10).");
+      const rawHour = (body.fees_invoices_hour ?? "").trim();
+      const reminderHour = rawHour === "" ? INVOICE_DEFAULT_REMINDER_HOUR : Number(rawHour);
+      if (rawHour !== "" && (!/^\d{1,2}$/u.test(rawHour) || reminderHour < 6 || reminderHour > 21)) {
+        errors.push("Reminder hour must be from 6 to 21.");
+      }
+      const rawMaxRem = (body.fees_invoices_max_reminders ?? "").trim();
+      const maxReminders = rawMaxRem === "" ? INVOICE_DEFAULT_MAX_REMINDERS : Number(rawMaxRem);
+      if (rawMaxRem !== "" && (!/^\d{1,2}$/u.test(rawMaxRem) || maxReminders < 1 || maxReminders > 12)) {
+        errors.push("Max reminders per invoice must be from 1 to 12.");
+      }
+      const rawMaxAmt = (body.fees_invoices_max_inr ?? "").trim().replace(/[₹\s,]/gu, "");
+      const maxInvoiceInr = rawMaxAmt === "" ? INVOICE_DEFAULT_MAX_INR : Number(rawMaxAmt);
+      if (rawMaxAmt !== "" && (!/^\d{1,8}$/u.test(rawMaxAmt) || maxInvoiceInr < 1 || maxInvoiceInr > 10_000_000)) {
+        errors.push("Max invoice amount must be whole rupees from 1 to 10000000.");
+      }
+      const rawDelivery = (body.fees_invoices_delivery ?? "").trim().toLowerCase();
+      if (rawDelivery !== "" && rawDelivery !== "manual" && rawDelivery !== "whatsapp") {
+        errors.push('Delivery mode must be "manual" (one-tap WhatsApp), "whatsapp", or empty (auto).');
+      }
+      const requireBatchApproval = body.fees_invoices_approval === "off" || body.fees_invoices_approval === "false" ? false : true;
+      const rows = trimLines(body.fees_invoices_seed);
+      if (rows.length > INVOICE_MAX_SEED_COUNT) errors.push(`At most ${INVOICE_MAX_SEED_COUNT} initial invoices.`);
+      const seed: { invoiceNo: string; buyerName: string; buyerPhone: string; amountInr: number; dueDate: string; billRef?: string }[] = [];
+      const seenNo = new Set<string>();
+      rows.forEach((line, i) => {
+        const x = invoiceLine(line);
+        if (!x) { errors.push(`Invoice line ${i + 1}: write Buyer, Phone, Invoice No, Amount, YYYY-MM-DD (for example: Balaji Hardware, 98450 12345, INV-101, 18500, 2026-12-20).`); return; }
+        const phone = normalizePhone(x.buyerPhone);
+        if (!phone) { errors.push(`Invoice line ${i + 1}: phone number "${x.buyerPhone}" is not valid.`); return; }
+        if (!/^\d{1,8}$/u.test(x.amount) || Number(x.amount) < 1 || (Number.isFinite(maxInvoiceInr) && Number(x.amount) > maxInvoiceInr)) {
+          errors.push(`Invoice line ${i + 1}: amount must be whole rupees from 1 to ${maxInvoiceInr}.`); return;
+        }
+        if (parseJoined(x.dueDate) === undefined) { errors.push(`Invoice line ${i + 1}: due date "${x.dueDate}" must be YYYY-MM-DD.`); return; }
+        const key = x.invoiceNo.toLowerCase();
+        if (seenNo.has(key)) { errors.push(`Invoice line ${i + 1}: invoice number "${x.invoiceNo}" appears twice.`); return; }
+        seenNo.add(key);
+        seed.push({ invoiceNo: x.invoiceNo, buyerName: x.buyerName, buyerPhone: phone, amountInr: Number(x.amount), dueDate: x.dueDate, ...(x.billRef ? { billRef: x.billRef } : {}) });
+      });
+      if (errors.length > 0) return { ok: false, errors };
+      const { batches: _b, students: _s, due: _d, lateFeeInr: _l, waiver: _w, classes: _cl, creditBook: _cb, ...rest } = base;
+      return {
+        ok: true,
+        block: {
+          ...rest,
+          reminders: { hour: reminderHour, maxPerMonth: maxReminders },
+          invoices: {
+            ...(companyName !== "" ? { companyName } : {}),
+            ...(gstin !== "" ? { gstin } : {}),
+            defaultDueDays: dueDays,
+            reminderScheduleDays: schedParts,
+            reminderHour,
+            maxRemindersPerInvoice: maxReminders,
+            requireBatchApproval,
+            allowBillAttachment: false,
+            maxInvoiceInr,
+            ...(rawDelivery === "manual" || rawDelivery === "whatsapp" ? { deliveryMode: rawDelivery } : {}),
+            seed,
+          },
+        },
+      };
+    }
     if (mode === "credit") {
       const rows = trimLines(body.fees_people);
       const people: { name: string; phone: string; amountInr: number }[] = [];
@@ -171,7 +272,7 @@ export function partBlockFromForm(
         people.push({ name: parts[0], phone, amountInr: Number(amount) });
       });
       if (errors.length > 0) return { ok: false, errors };
-      const { batches: _b, students: _s, due: _d, lateFeeInr: _l, waiver: _w, ...rest } = base;
+      const { batches: _b, students: _s, due: _d, lateFeeInr: _l, waiver: _w, classes: _cl, invoices: _inv, ...rest } = base;
       const existingCredit = isObj(base.creditBook) ? base.creditBook : { remindEveryDays: 7, maxPerPersonInr: 25_000 };
       return {
         ok: true,
@@ -206,7 +307,7 @@ export function partBlockFromForm(
       students.push({ name: parts[0], parent: phone, batch: batchId });
     });
     if (errors.length > 0) return { ok: false, errors };
-    const { creditBook: _cb, ...rest } = base;
+    const { creditBook: _cb, invoices: _inv, ...rest } = base;
     return {
       ok: true,
       block: {

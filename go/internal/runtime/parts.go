@@ -22,6 +22,19 @@ type PartsKit interface {
 	Parts() []string
 }
 
+// CustomerBalance is a read-only summary of what a customer currently owes in one part of a composable shop.
+type CustomerBalance struct {
+	Name         string `json:"name,omitempty"`
+	BalancePaise int64  `json:"balancePaise"`
+	Source       string `json:"source"`
+}
+
+// CustomerBalanceReader is implemented by parts that track customer dues/balances (fees, credit book, invoices)
+// so a composable shop's owner view can surface unpaid balances beside orders, bookings, or jobs for the same phone.
+type CustomerBalanceReader interface {
+	OpenBalances(state KitState) map[string]CustomerBalance
+}
+
 // Claim is how sure a part is that a message is its own, by its rules alone. The router takes the highest; two parts at the same level above ClaimNew is a message the shop
 // asks about rather than guesses (internal/parts router.go).
 type Claim int

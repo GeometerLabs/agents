@@ -78,7 +78,7 @@ main.wrap { padding-bottom: 40px; }
 button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: .45em; min-height: 48px; margin-top: 12px; padding: .55em 1.3em; border: 0; border-radius: 24px; background: var(--pill); color: var(--pill-ink); font: 650 1.02rem/1.3 var(--text); text-align: center; text-decoration: none; cursor: pointer; }
 button.quiet, .btn.quiet, button.no { background: transparent; color: var(--ink); border: 1.5px solid var(--line2); }
 button.yes { background: var(--yes); color: var(--yes-ink); }
-.btn.wa { background: var(--wa); color: #ffffff; }
+.btn.wa, button.wa { background: var(--wa); color: #ffffff; }
 button:disabled { opacity: .6; cursor: default; }
 .full { display: flex; width: 100%; }
 
@@ -105,7 +105,7 @@ input:disabled { opacity: .45; background: var(--plain-bg); }
 .sum p { margin: 0; }
 .sum b { font-size: 1.1rem; }
 label.f { display: block; margin: 16px 0 6px; font-weight: 650; }
-input[type=text], input[type=tel], input[type=number], input:not([type]), textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1.5px solid var(--line2); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; }
+input[type=text], input[type=tel], input[type=number], input[type=date], input:not([type]), select, textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1.5px solid var(--line2); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; }
 textarea { min-height: 88px; resize: vertical; }
 
 /* ---- the foot: what an AI assistant can do (folded), the Operator's line ---- */
@@ -213,7 +213,14 @@ const OWNER = `
 .app .head-in { padding-right: 52px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .acts form { display: flex; flex: 1 1 9.5rem; }
+.acts form.part { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.acts form.part label { flex: 1 1 7rem; }
 .acts button { flex: 1; margin: 0; }
+.inv-sum { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+.inv-msg { background: var(--plain-bg); color: var(--ink); padding: 9px 12px; border-radius: 12px; font-size: .92rem; white-space: pre-line; margin: 8px 0; }
+.inv-form { display: grid; gap: 8px; margin: 8px 0 14px; }
+.inv-form label { display: block; font-weight: 600; font-size: .95rem; }
+.bal-badge { display: inline-block; margin-top: 6px; }
 .calm { display: flex; gap: 10px; align-items: center; padding: 14px; border-radius: 16px; background: var(--ok-bg); color: var(--ink); }
 .calm::before { content: ""; flex: none; width: .8em; height: .8em; border-radius: 50%; background: var(--m-well); }
 /* the coming list: the time on its own line over what and who, so every row lines up whatever the language's date runs to */

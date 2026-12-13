@@ -29,6 +29,7 @@ import type { Language } from "../language/languages.ts";
 import type { OwnerItemView, OwnerView, RelayAsk } from "./backend.ts";
 import { classesSection } from "./owner-classes.ts";
 import { creditSection } from "./owner-credit.ts";
+import { invoicesSection, oneTapSection, unpaidBalanceLabel } from "./owner-invoices.ts";
 import { OWNER, PAGE } from "./words.ts";
 import { OWNER_MORE } from "./words-orders-fees.ts";
 import { OWNER_MONEY } from "./words-money.ts";
@@ -133,7 +134,10 @@ export function ownerPage(o: OwnerPageInput): string {
   const item = (i: OwnerItemView): Raw => {
     const amount = formatInr(i.amountPaise / 100);
     const b = (action: string, label: string, quiet = false) => button(o.base, { source: "runtime", action, case: i.case, digest: i.digest }, label, quiet, o.csrf);
-    const card = (tag: TagKey, text: string | Raw, buttons: Raw[], tone?: Tone, label?: string) => waitingCard(o.language, { tag, ...(label ? { label } : {}), ...(tone ? { tone } : {}), amountPaise: i.amountPaise, text, buttons });
+    const bal = v.customerBalances?.[i.customer.phone];
+    const balBadge = bal && bal.balancePaise > 0 ? html`<br><span class="s-wait bal-badge"><span class="stamp">${unpaidBalanceLabel(o.language, formatInr(bal.balancePaise / 100))}</span></span>` : "";
+    const withBal = (text: string | Raw): string | Raw => (balBadge ? html`${text}${balBadge}` : text);
+    const card = (tag: TagKey, text: string | Raw, buttons: Raw[], tone?: Tone, label?: string) => waitingCard(o.language, { tag, ...(label ? { label } : {}), ...(tone ? { tone } : {}), amountPaise: i.amountPaise, text: withBal(text), buttons });
     // money clarity: a deposit says which booking it is (the UPI note), when the customer said they paid and the UPI reference they typed, so the owner ticks the right one
     const payLines = (): Raw => html`<br><small class="note">${v.kind === "fees" ? "" : `${money.reference(i.case)} `}${i.claimedAtMs !== undefined ? `${money.claimedAt(formatSlot(i.claimedAtMs, tz, o.language))} ` : ""}${i.upiRef ? money.upiRef(i.upiRef) : ""}</small>`;
     // Stock orders: the supplier is `customer.name`, `what` is the order already written in the owner's language; an approval is the agent's own approval card (card id and digest)
@@ -161,7 +165,7 @@ export function ownerPage(o: OwnerPageInput): string {
       const picks = v.items.filter((x) => x.kind === "hold_pick" && x.case === i.case);
       const press = (x: OwnerItemView, label: string, quiet = false) => button(o.base, { source: "runtime", action: x.pick ? "approve" : "deny", case: x.case, digest: x.digest }, label, quiet, o.csrf);
       const buttons = picks.map((x) => (x.pick ? press(x, `${x.what ?? x.pick} ${formatInr(x.amountPaise / 100)}`) : press(x, more.notHave, true)));
-      return waitingCard(o.language, { tag: "holdPick", amountPaise: 0, text: more.holdPick(who(i.customer, i.channel)), buttons });
+      return waitingCard(o.language, { tag: "holdPick", amountPaise: 0, text: withBal(more.holdPick(who(i.customer, i.channel))), buttons });
     }
     const student = i.customer.name ?? i.customer.phone;
     if (i.kind === "waiver") return card("waiver", more.waiver(student, what(i), amount), [b("approve", more.waiveIt), b("deny", more.dontWaive, true)]);
@@ -218,6 +222,7 @@ ${v.upcoming.length > 0 ? html`<ul class="rows">${v.upcoming.map((u) => html`<li
   // (front.ts PAGE_REFERRER)
   // batch 3: the alerts' state is the first thing under the head ("Alerts: on, on 1 phone", or off with a way to turn them on); on the first sign-in with none on, the
   // box itself leads, as step 2 of 2, so an owner cannot miss it
+  const extraOneTap = (v.oneTap ?? []).filter((x) => x.kind !== "invoice_reminder");
   const first = FIRST_WORDS[o.language];
   const leadAlerts = o.alerts !== undefined && o.firstSignIn === true && (o.alertPhones ?? 0) === 0;
   const alertsLine = o.alertPhones === undefined || leadAlerts ? "" : o.alertPhones > 0
@@ -234,6 +239,8 @@ ${saysPaid.length > 0 ? html`<h2>${money.saysPaid}</h2>${saysPaid.map(item)}` : 
 ${waiting.length > 0 || !anything ? html`<h2>${w.waiting}</h2>${waiting.length > 0 ? waiting : html`<p class="calm">${w.none}</p>`}` : ""}
 ${waitingPay.length > 0 ? html`<h2>${money.waitingPay}</h2><p class="note">${money.waitingPayNote}</p>${waitingPay.map(item)}` : ""}
 ${lateOnly.length > 0 ? html`<h2>${money.lateHeading}</h2><p class="note">${money.lateNote}</p>${lateOnly.map(item)}` : ""}
+${v.invoices ? invoicesSection(v.invoices, o.language, o.base, o.csrf) : ""}
+${extraOneTap.length > 0 ? oneTapSection(extraOneTap, o.language, o.base, o.csrf) : ""}
 ${v.money ? ownerMoneySection(v.money, o.language, o.exportLinks, tz) : ""}
 ${v.classes ? classesSection(v.classes, o.language, tz, (action, c, digest, label, quiet) => button(o.base, { source: "runtime", action, case: c, digest }, label, quiet, o.csrf)) : ""}
 ${coming}${parents}${v.credit ? creditSection(v.credit, o.language, o.base, o.csrf, (action, c, digest, label, quiet) => button(o.base, { source: "runtime", action, case: c, digest }, label, quiet, o.csrf)) : ""}${cash}

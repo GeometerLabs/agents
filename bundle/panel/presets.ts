@@ -19,7 +19,7 @@ import { PERSONALITIES } from "../../modules/assistant/personality.ts";
 import { isPaint } from "../../modules/channels/chat-paint.ts";
 import { dayNumber } from "../../templates/education/fees/src/classes/settings.ts";
 import { MAX_SERVICES } from "../../templates/commerce/bookings/demo/personalise.ts";
-import { MAX_BATCHES, newCreditForm } from "./fees.ts";
+import { MAX_BATCHES, newCreditForm, newInvoicesForm } from "./fees.ts";
 import { MAX_ITEMS, MAX_SLOTS } from "./orders.ts";
 import { MAX_LINES } from "./stock.ts";
 import type { Draft } from "./setup.ts";
@@ -41,8 +41,8 @@ export type Names = Record<Language, string>;
 /** The variants a base template can have. Only the ones the phone form can set up are allowed in a preset; the others are known, so the refusal can say why. */
 export const VARIANTS: Record<string, { settable: readonly string[]; later: readonly string[] }> = {
   bookings: { settable: [], later: ["rental"] },
-  // "creditBook" (24 Nov 2026, decision 63): the shop's khata, an adult variant of Fees (templates/education/fees/src/credit/)
-  fees: { settable: ["classes", "creditBook"], later: [] },
+  // "creditBook" (24 Nov 2026, decision 63): the shop's khata; "invoices" (W1.1): B2B outstanding invoice follow-up
+  fees: { settable: ["classes", "creditBook", "invoices"], later: [] },
   // "hold" (24 Nov 2026): "keep one for me", the no-advance pickup hold; its preset's advance is {"mode": "none"}
   orders: { settable: ["hold"], later: ["plans"] },
   "stock-orders": { settable: [], later: [] },
@@ -57,6 +57,20 @@ export interface StockPrefill { /** The name of the supplier the catalogue lines
 /** The credit book (the Fees variant "creditBook"): its two numbers. No person is ever prefilled: who owes what is the owner's, typed in the form. */
 export interface CreditPrefill { creditBook: { maxPerPersonInr: number; remindEveryDays: number }; reminderHour: number; reminderMost: number }
 
+/** Invoice follow-up (the Fees variant "invoices"): schedule, limits, batch approval, and optional deliveryMode. No buyer/bill is ever prefilled. */
+export interface InvoicesPrefill {
+  invoices: {
+    defaultDueDays: number;
+    reminderScheduleDays: number[];
+    reminderHour: number;
+    maxRemindersPerInvoice: number;
+    maxInvoiceInr: number;
+    requireBatchApproval: boolean;
+    allowBillAttachment?: boolean;
+    deliveryMode?: "manual" | "whatsapp";
+  };
+}
+
 /** A listings-only shop has no example values: the form starts empty (the Operator writes the town and the shop's words), so its prefill is `{}`. */
 export type ListingsPrefill = Record<string, never>;
 
@@ -65,7 +79,7 @@ export interface Preset {
   names: Names;
   template: string;
   variant?: string;
-  prefill: BookingsPrefill | FeesPrefill | CreditPrefill | OrdersPrefill | StockPrefill | ListingsPrefill;
+  prefill: BookingsPrefill | FeesPrefill | CreditPrefill | InvoicesPrefill | OrdersPrefill | StockPrefill | ListingsPrefill;
   /** The suggested personality of the shop's assistant (the one mood an Operator chooses; the faces' moods follow the shop's real state) and the signboard paint. Both stay a choice at the Character step. */
   character?: { personality?: string; paint?: string };
 }
@@ -123,6 +137,37 @@ function readCredit(v: Obj, errors: string[]): CreditPrefill {
   if (!isWhole(v.reminderHour, 6, 21)) errors.push("reminderHour must be from 6 to 21.");
   if (!isWhole(v.reminderMost, 1, 12)) errors.push("reminderMost must be from 1 to 12.");
   return { creditBook: { maxPerPersonInr: c.maxPerPersonInr as number, remindEveryDays: c.remindEveryDays as number }, reminderHour: v.reminderHour as number, reminderMost: v.reminderMost as number };
+}
+
+/** Invoice follow-up prefill: schedule, limits, approval, and optional deliveryMode (no seed buyers or bills). */
+function readInvoicesPrefill(v: Obj, errors: string[]): InvoicesPrefill {
+  onlyKeys(v, ["invoices"], "The prefill", errors);
+  const inv = isObj(v.invoices) ? v.invoices : {};
+  if (!isObj(v.invoices)) errors.push('An invoices preset\'s prefill needs "invoices": {"defaultDueDays", "reminderScheduleDays", "reminderHour", "maxRemindersPerInvoice", "maxInvoiceInr", "requireBatchApproval"}.');
+  onlyKeys(inv, ["defaultDueDays", "reminderScheduleDays", "reminderHour", "maxRemindersPerInvoice", "maxInvoiceInr", "requireBatchApproval", "allowBillAttachment", "deliveryMode"], "The invoices prefill", errors);
+  if (!isWhole(inv.defaultDueDays, 0, 180)) errors.push("defaultDueDays must be from 0 to 180.");
+  const rsd = inv.reminderScheduleDays;
+  if (!Array.isArray(rsd) || rsd.length === 0 || rsd.length > 12 || !rsd.every((d) => isWhole(d, -30, 120)) || new Set(rsd).size !== rsd.length) {
+    errors.push("reminderScheduleDays must be 1 to 12 unique whole offsets from -30 to 120.");
+  }
+  if (!isWhole(inv.reminderHour, 6, 21)) errors.push("reminderHour must be from 6 to 21.");
+  if (!isWhole(inv.maxRemindersPerInvoice, 1, 12)) errors.push("maxRemindersPerInvoice must be from 1 to 12.");
+  if (!isWhole(inv.maxInvoiceInr, 1, 10_000_000)) errors.push("maxInvoiceInr must be whole rupees from 1 to 10000000.");
+  if (typeof inv.requireBatchApproval !== "boolean") errors.push("requireBatchApproval must be true or false.");
+  if (inv.allowBillAttachment !== undefined && typeof inv.allowBillAttachment !== "boolean") errors.push("allowBillAttachment must be true or false.");
+  if (inv.deliveryMode !== undefined && inv.deliveryMode !== "manual" && inv.deliveryMode !== "whatsapp") errors.push('deliveryMode must be "manual" or "whatsapp".');
+  return {
+    invoices: {
+      defaultDueDays: inv.defaultDueDays as number,
+      reminderScheduleDays: Array.isArray(rsd) ? (rsd as number[]) : [-3, 0, 5, 10],
+      reminderHour: inv.reminderHour as number,
+      maxRemindersPerInvoice: inv.maxRemindersPerInvoice as number,
+      maxInvoiceInr: inv.maxInvoiceInr as number,
+      requireBatchApproval: inv.requireBatchApproval as boolean,
+      ...(typeof inv.allowBillAttachment === "boolean" ? { allowBillAttachment: inv.allowBillAttachment } : {}),
+      ...(inv.deliveryMode === "manual" || inv.deliveryMode === "whatsapp" ? { deliveryMode: inv.deliveryMode } : {}),
+    },
+  };
 }
 
 function readFees(v: Obj, variant: string | undefined, errors: string[]): FeesPrefill {
@@ -222,6 +267,7 @@ export function readPreset(input: unknown, known: readonly string[]): PresetRead
   if (!isObj(input.prefill)) errors.push("\"prefill\" must be an object.");
   else if (template === "bookings") prefill = readBookings(input.prefill, errors);
   else if (template === "fees" && chosenVariant === "creditBook") prefill = readCredit(input.prefill, errors);
+  else if (template === "fees" && chosenVariant === "invoices") prefill = readInvoicesPrefill(input.prefill, errors);
   else if (template === "fees") prefill = readFees(input.prefill, chosenVariant, errors);
   else if (template === "orders") prefill = readOrders(input.prefill, chosenVariant, errors);
   else if (template === "stock-orders") prefill = readStock(input.prefill, errors);
@@ -302,6 +348,21 @@ export function applyPreset(draft: Draft, preset: Preset, language: Language): v
     const k = p as CreditPrefill;
     d.fees.credit = { ...newCreditForm(), every: String(k.creditBook.remindEveryDays), most: String(k.creditBook.maxPerPersonInr) };
     d.fees.reminderHour = String(k.reminderHour); d.fees.reminderMost = String(k.reminderMost);
+  } else if (preset.template === "fees" && preset.variant === "invoices") {
+    // invoice follow-up: schedule, limits, approval, and delivery mode; no buyers or bills are prefilled
+    const inv = (p as InvoicesPrefill).invoices;
+    d.fees.invoices = {
+      ...newInvoicesForm(),
+      dueDays: String(inv.defaultDueDays),
+      scheduleDays: inv.reminderScheduleDays.join(", "),
+      maxReminders: String(inv.maxRemindersPerInvoice),
+      maxInvoice: String(inv.maxInvoiceInr),
+      requireBatchApproval: inv.requireBatchApproval,
+      allowBillAttachment: inv.allowBillAttachment === true,
+      deliveryMode: inv.deliveryMode ?? "",
+    };
+    d.fees.reminderHour = String(inv.reminderHour);
+    d.fees.reminderMost = String(inv.maxRemindersPerInvoice);
   } else if (preset.template === "fees") {
     const f = p as FeesPrefill;
     d.fees.batches = [...f.batches.map((x) => ({ name: x.names[language], fee: String(x.feeInr) })), ...blank(MAX_BATCHES - f.batches.length, () => ({ name: "", fee: "" }))];

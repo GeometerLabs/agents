@@ -1,9 +1,11 @@
 # Geometer agents
 
-Open, tested AI agents built to act inside hard limits — with approvals bound to exact actions, crash-safe SQLite state, verifiable records, and stand-in hand-checks you can run locally in two commands with no paid account.
+**Verifiable transaction governance for AI agents.** Whenever an AI agent touches money or commitments, you need deterministic rules outside the LLM and cryptographic proof of what happened — with approvals bound to exact actions, hard caps, consent boundaries, crash-safe SQLite state, verifiable audit trails, and stand-in fault checks you can run locally in two commands with no paid account.
 
-- **Operators & local service providers:** deploy ready-made templates from [templates/](templates/README.md) with [bundle/](bundle/README.md).
-- **Builders & software teams:** run templates or [companies/](companies/README.md) (OpenAPI → Guard sidecar) with your own APIs, or study the 14 smaller reference agents in [examples/](examples/README.md).
+Whether you are a fintech building agent-governed payment flows, a software team wiring MCP servers and APIs, or a local Operator deploying a **composable Streetlist Shop Desk** (works with existing WhatsApp via one-tap send, with open machine-readable shop endpoints built in), the same Guard and certificate engine holds every rule outside the model.
+
+- **Operators & local service providers:** deploy a composable Shop Desk (toggleable modules sharing one customer ledger, approval queue, and verifiable record: invoices with one-tap WhatsApp send, fees, credit book, bookings, orders, stock orders, jobs) from [templates/](templates/README.md) with [bundle/](bundle/README.md).
+- **Builders & fintech teams:** run templates or [companies/](companies/README.md) (OpenAPI → Guard sidecar + approvals inbox + verifiable record export) with your own APIs, or study the 14 smaller reference agents in [examples/](examples/README.md).
 
 ## What is where
 

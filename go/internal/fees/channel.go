@@ -21,10 +21,11 @@ import (
 type channelKit struct{ kit *Kit }
 
 var (
-	_ runtime.ChannelKit      = (*channelKit)(nil)
-	_ runtime.ParentReader    = (*channelKit)(nil)
-	_ runtime.MaterialReader  = (*channelKit)(nil)
-	_ runtime.AccountantFiler = (*channelKit)(nil)
+	_ runtime.ChannelKit            = (*channelKit)(nil)
+	_ runtime.ParentReader          = (*channelKit)(nil)
+	_ runtime.MaterialReader        = (*channelKit)(nil)
+	_ runtime.AccountantFiler       = (*channelKit)(nil)
+	_ runtime.CustomerBalanceReader = (*channelKit)(nil)
 )
 
 // jsJSON is JSON.stringify of plain values: Go's encoding without HTML escaping.
@@ -379,6 +380,13 @@ func (k *channelKit) Owner(sv runtime.KitState, sn *runtime.Snap, entries []stor
 	if s.Credit != nil {
 		out["credit"] = creditRows(st) // the credit book (credit.go): who owes what, the owner's alone; left out for a centre without it, so its view is as it was
 	}
+	if s.Invoices != nil {
+		invView, oneTap := ownerInvoicesView(s, st, k.kit.Ports.WhatsApp == nil)
+		out["invoices"] = invView
+		if len(oneTap) > 0 {
+			out["oneTap"] = oneTap
+		}
+	}
 	if app := k.kit.appView(st, sn); app != nil {
 		out["app"] = app
 	}
@@ -446,4 +454,37 @@ func (k *channelKit) ChatWork(runtime.KitState, string) int { return 0 }
 // Material is runtime.ts's material read (Classes): materials.go.
 func (k *channelKit) Material(sv runtime.KitState, linkHash, batch, file string) any {
 	return k.kit.material(sv.(*Store), linkHash, batch, file)
+}
+
+// OpenBalances returns open balances keyed by customer phone across fees, credit book, and invoices
+// so a composable shop can surface unpaid dues alongside other modules' cards.
+func (k *channelKit) OpenBalances(sv runtime.KitState) map[string]runtime.CustomerBalance {
+	s, st := k.settings(), sv.(*Store)
+	out := map[string]runtime.CustomerBalance{}
+	for _, d := range st.Dues {
+		if d.State != Open {
+			continue
+		}
+		bal := balancePaise(d)
+		if bal <= 0 {
+			continue
+		}
+		src := "fees"
+		if d.BatchID == CreditBatch || s.Credit != nil {
+			src = "credit"
+		} else if d.BatchID == InvoiceBatch || s.Invoices != nil {
+			src = "invoices"
+		}
+		prev := out[d.Customer]
+		name := prev.Name
+		if name == "" {
+			name = d.StudentName
+		}
+		out[d.Customer] = runtime.CustomerBalance{
+			Name:         name,
+			BalancePaise: prev.BalancePaise + bal,
+			Source:       src,
+		}
+	}
+	return out
 }

@@ -312,12 +312,27 @@ func (a *Agent) prepareInvoiceBatch(todayStr string, forceAllOpen bool) *Invoice
 	return batch
 }
 
+func (a *Agent) invoiceManualSend() bool {
+	if !a.invoices() {
+		return false
+	}
+	if a.settings.Invoices.DeliveryMode == "manual" {
+		return true
+	}
+	if a.settings.Invoices.DeliveryMode == "whatsapp" {
+		return false
+	}
+	return a.kit.Ports.WhatsApp == nil
+}
+
 func (a *Agent) dispatchInvoiceBatch(batch *InvoiceBatchApproval) {
 	if batch == nil || batch.Status != BatchApproved {
 		return
 	}
 	st := a.invState()
+	manual := a.invoiceManualSend()
 	allDone := true
+	eligibleManual := 0
 	for _, invID := range batch.InvoiceIDs {
 		if batch.wasDispatched(invID) {
 			continue
@@ -332,7 +347,7 @@ func (a *Agent) dispatchInvoiceBatch(batch *InvoiceBatchApproval) {
 			batch.Dispatched = append(batch.Dispatched, invID)
 			continue
 		}
-		// Live check against payment record right before sending.
+		// Live check against payment record right before sending or queueing for one-tap send.
 		ok, _, err := a.look(due)
 		if err != nil {
 			allDone = false
@@ -351,25 +366,18 @@ func (a *Agent) dispatchInvoiceBatch(batch *InvoiceBatchApproval) {
 			batch.Dispatched = append(batch.Dispatched, invID)
 			continue
 		}
-		linkRes, err := a.currentLink(due)
-		if err != nil || !linkRes.ok {
-			allDone = false
+		if a.pay != nil {
+			linkRes, err := a.currentLink(due)
+			if err != nil || !linkRes.ok {
+				allDone = false
+				continue
+			}
+		}
+		if manual {
+			eligibleManual++
 			continue
 		}
-		link := due.linkOf()
-		bal := balanceInr(due)
-		payHint := ""
-		var links []string
-		if link != nil && link.URL != "" {
-			payHint = " Pay link: " + link.URL
-			links = append(links, link.URL)
-		}
-		billHint := ""
-		if a.settings.Invoices.AllowBillAttachment && inv.BillFileID != "" {
-			billHint = " Bill ref: " + inv.BillFileID + "."
-		}
-		text := fmt.Sprintf("%s: Invoice %s for %s is due on %s. Balance due: %s.%s%s Reply STOP to opt out.",
-			a.settings.Invoices.CompanyName, inv.InvoiceNo, inv.BuyerName, inv.DueDate, language.FormatInr(float64(bal)), billHint, payHint)
+		text, links, bal := buildInvoiceReminderText(a.settings, inv, due)
 		facts := language.Facts{
 			AmountsInr: []float64{float64(bal)},
 			Links:      links,
@@ -403,6 +411,18 @@ func (a *Agent) dispatchInvoiceBatch(batch *InvoiceBatchApproval) {
 			refs:  map[string]string{"invoiceId": inv.InvoiceID, "invoiceNo": inv.InvoiceNo, "batchId": batch.BatchID, "balancePaise": itoa(bal * 100)},
 			notes: fmt.Sprintf("approved invoice reminder sent for %s (%s)", inv.InvoiceNo, language.FormatInr(float64(bal))),
 		})
+	}
+	if manual {
+		if !batch.ManualReady {
+			batch.ManualReady = true
+			a.log(nil, a.owner(), "invoice_batch_ready_manual", "confirmed", map[string]any{
+				"batchId": batch.BatchID, "eligible": eligibleManual,
+			}, logMore{
+				refs:  map[string]string{"batchId": batch.BatchID, "count": itoa(int64(eligibleManual)), "channel": "one_tap_whatsapp"},
+				notes: fmt.Sprintf("approved batch %s ready on owner page for one-tap WhatsApp send (%d invoice(s))", batch.BatchID, eligibleManual),
+			})
+		}
+		return
 	}
 	if allDone {
 		batch.Status = BatchCompleted

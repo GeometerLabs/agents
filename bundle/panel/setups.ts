@@ -12,6 +12,7 @@ import type { Exported } from "./activity.ts";
 import { feesMonthlyFromExport, ordersMonthlyFromExport } from "./activity.ts";
 import { applyFeesBusiness, applyFeesRules, buildFeesSettings, feesDraftFromShop, feesLimitLines, newFeesDraft, runtimeForFees } from "./fees.ts";
 import { creditWords } from "./words-credit.ts";
+import { invoicesWords } from "./words-invoices.ts";
 import { applyOrdersBusiness, applyOrdersRules, buildOrdersSettings, newOrdersDraft, ordersDraftFromShop, ordersLimitLines } from "./orders.ts";
 import type { Built, Draft, StepResult, Body } from "./setup.ts";
 import type { ShopMeta } from "./shops.ts";
@@ -88,8 +89,11 @@ export const SETUPS: Record<string, Setup> = {
   },
   fees: {
     newDraft: newFeesDraft, draftFromShop: feesDraftFromShop, applyBusiness: applyFeesBusiness, applyRules: applyFeesRules, build: buildFeesSettings, runtime: runtimeForFees, limitLines: feesLimitLines,
-    // a credit book's draft (the variant "creditBook") has its own two titles (words-credit.ts)
-    titles: (w, d) => ((d as { fees?: { credit?: unknown } } | undefined)?.fees?.credit ? creditWords(w).steps : w.setup.fees.steps), businessBody: feesBusinessBody, rulesBody: feesRulesBody,
+    // a credit book ("creditBook") or invoices desk ("invoices") has its own two titles
+    titles: (w, d) => {
+      const f = (d as { fees?: { credit?: unknown; invoices?: unknown } } | undefined)?.fees;
+      return f?.invoices ? invoicesWords(w).steps : f?.credit ? creditWords(w).steps : w.setup.fees.steps;
+    }, businessBody: feesBusinessBody, rulesBody: feesRulesBody,
     pieces: (c, settings, data, month, included, nowMs) => {
       const report = data ? feesMonthlyFromExport(settings, data, month, "live", nowMs) : undefined;
       return { summary: summaryFees(c, settings), ...(report ? { activity: activityFees(c, report) } : {}), states: c.w.shop.feeStates, messages: messageCeiling(c, settings, included) };

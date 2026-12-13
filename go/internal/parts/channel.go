@@ -135,15 +135,42 @@ func (c *channelKit) AccountantFiles(s runtime.KitState, entries []store.Entry, 
 // Owner is the one owner's page over every part (the file's header says how it is joined).
 func (c *channelKit) Owner(s runtime.KitState, sn *runtime.Snap, entries []store.Entry) any {
 	var views []map[string]any
+	balances := map[string]runtime.CustomerBalance{}
 	for i, p := range c.k.parts {
-		v := p.Kit.Channel().Owner(c.parts(s)[i], sn, c.entriesOf(i, entries))
+		st := c.parts(s)[i]
+		v := p.Kit.Channel().Owner(st, sn, c.entriesOf(i, entries))
 		raw, _ := json.Marshal(v)
 		var m map[string]any
 		if json.Unmarshal(raw, &m) == nil && m != nil {
 			views = append(views, m)
 		}
+		if br, ok := p.Kit.Channel().(runtime.CustomerBalanceReader); ok {
+			for phone, b := range br.OpenBalances(st) {
+				if b.BalancePaise <= 0 {
+					continue
+				}
+				prev := balances[phone]
+				name := prev.Name
+				if name == "" {
+					name = b.Name
+				}
+				src := prev.Source
+				if src == "" {
+					src = b.Source
+				}
+				balances[phone] = runtime.CustomerBalance{
+					Name:         name,
+					BalancePaise: prev.BalancePaise + b.BalancePaise,
+					Source:       src,
+				}
+			}
+		}
 	}
-	return joinOwnerViews(views, c.k.Parts())
+	out := joinOwnerViews(views, c.k.Parts())
+	if len(balances) > 0 {
+		out["customerBalances"] = balances
+	}
+	return out
 }
 
 // joinOwnerViews joins the parts' owner views into one (names: the parts', in the same order). Exported to the test through the package.
@@ -156,7 +183,7 @@ func joinOwnerViews(views []map[string]any, names []string) map[string]any {
 	if k := kindOfViews(views); k != nil {
 		out["kind"] = k
 	}
-	for _, key := range []string{"services", "items", "upcoming", "parents", "cash", "credit"} {
+	for _, key := range []string{"services", "items", "upcoming", "parents", "cash", "credit", "oneTap"} {
 		var list []any
 		have := false
 		for _, v := range views {
@@ -174,6 +201,12 @@ func joinOwnerViews(views []map[string]any, names []string) map[string]any {
 	for _, v := range views {
 		if cl, ok := v["classes"]; ok {
 			out["classes"] = cl
+			break
+		}
+	}
+	for _, v := range views {
+		if inv, ok := v["invoices"]; ok {
+			out["invoices"] = inv
 			break
 		}
 	}

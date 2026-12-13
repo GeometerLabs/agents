@@ -103,6 +103,20 @@ export interface OwnerClassesView {
 }
 /** One account of the credit book on the owner's page (go/internal/fees credit.go creditRows): named by its name and ref, never its number; `askable` when the owner's tap may send the first question. */
 export interface OwnerCreditRow { ref: string; name: string; amountPaise: number; consent: "none" | "asked" | "yes"; stopped: boolean; askable: boolean; digest: string }
+/** Generic reusable one-tap WhatsApp send item emitted by any runtime module (invoices, credit book, stock orders, jobs, enrolments). */
+export interface OwnerOneTapItem {
+  kind: string; action: string; case: string; digest: string; label: string; recipientName: string; amountPaise: number; message: string; waUrl: string; tappedAtMs?: number;
+}
+/** Outstanding invoice follow-up owner view (go/internal/fees invoices_page.go). */
+export interface OwnerInvoiceBatchItem { invoiceId: string; invoiceNo: string; buyerName: string; balanceInr: number; dueDate: string }
+export interface OwnerInvoicePendingBatch { batchId: string; date: string; totalInr: number; digest: string; invoices: OwnerInvoiceBatchItem[] }
+export interface OwnerInvoiceSendRow { case: string; batchId: string; invoiceId: string; invoiceNo: string; buyerName: string; balanceInr: number; dueDate: string; message: string; waUrl: string; tappedAtMs?: number; digest: string }
+export interface OwnerInvoiceRow { invoiceId: string; invoiceNo: string; buyerName: string; amountInr: number; balanceInr: number; dueDate: string; status: string; disputeReason?: string; optedOut?: boolean; remindersSent?: number; digest: string }
+export interface OwnerInvoicesView {
+  companyName: string; gstin?: string; deliveryMode: "manual" | "whatsapp"; prepareDigest: string;
+  pendingBatch?: OwnerInvoicePendingBatch; sendQueue: OwnerInvoiceSendRow[]; invoices: OwnerInvoiceRow[];
+  counts: { open: number; disputed: number; paid: number; totalOpenInr: number };
+}
 
 export interface OwnerView {
   shop: { name: string; timezone: string; ownerLanguage: Language };
@@ -119,6 +133,12 @@ export interface OwnerView {
   classes?: OwnerClassesView;
   /** The credit book (Fees with `creditBook`; owner-credit.ts): who owes what, the owner's alone. Left out for every other shop. */
   credit?: OwnerCreditRow[];
+  /** Generic one-tap WhatsApp send queue items (invoices, credit book, stock orders, jobs, enrolments). */
+  oneTap?: OwnerOneTapItem[];
+  /** Invoice follow-up owner view (go/internal/fees invoices_page.go). */
+  invoices?: OwnerInvoicesView;
+  /** Cross-part unpaid balance hint for composable shops, keyed by phone. */
+  customerBalances?: Record<string, { name?: string; balancePaise: number; source: string }>;
   /**
    * Item 11e: the shop's assistant's view (its open cards, answered by id and digest; the mood; the talk), when the shop has the assistant. Left out otherwise.
    * `listen`: the shop has a voice service, so the page offers hold-to-record.

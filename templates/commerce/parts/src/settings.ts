@@ -73,6 +73,20 @@ export function customerPartOf(parts: readonly string[]): "orders" | "fees" | un
   return parts.find((p): p is "orders" | "fees" => p === "orders" || p === "fees");
 }
 
+/** What module variant a part's block runs, for Shop Desk labels and checks. */
+export type PartVariant = "fees" | "classes" | "creditBook" | "invoices" | "orders" | "hold" | "stock-orders";
+
+export function partVariantOf(name: PartName, block: unknown): PartVariant {
+  if (name === "fees" && isObj(block)) {
+    if (block.invoices !== undefined) return "invoices";
+    if (block.creditBook !== undefined) return "creditBook";
+    if (block.classes !== undefined) return "classes";
+    return "fees";
+  }
+  if (name === "orders" && isObj(block) && isObj(block.advance) && block.advance.mode === "none") return "hold";
+  return name;
+}
+
 /** As validateSettings, throwing every problem at once. */
 export function parseSettings(input: unknown): Settings {
   const r = validateSettings(input);

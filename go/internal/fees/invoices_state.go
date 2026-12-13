@@ -50,14 +50,16 @@ type InvoiceRecord struct {
 
 // InvoiceBatchApproval binds an owner's approval to a specific batch ID, date, exact invoice IDs, and rupee total.
 type InvoiceBatchApproval struct {
-	BatchID      string   `json:"batchId"`
-	Date         string   `json:"date"` // YYYY-MM-DD
-	InvoiceIDs   []string `json:"invoiceIds"`
-	TotalInr     int64    `json:"totalInr"`
-	Status       string   `json:"status"`
-	CreatedAtMs  int64    `json:"createdAtMs"`
-	ApprovedAtMs *int64   `json:"approvedAtMs,omitempty"`
-	Dispatched   []string `json:"dispatched,omitempty"`
+	BatchID      string           `json:"batchId"`
+	Date         string           `json:"date"` // YYYY-MM-DD
+	InvoiceIDs   []string         `json:"invoiceIds"`
+	TotalInr     int64            `json:"totalInr"`
+	Status       string           `json:"status"`
+	CreatedAtMs  int64            `json:"createdAtMs"`
+	ApprovedAtMs *int64           `json:"approvedAtMs,omitempty"`
+	Dispatched   []string         `json:"dispatched,omitempty"`
+	ManualReady  bool             `json:"manualReady,omitempty"`
+	OneTapTaps   map[string]int64 `json:"oneTapTaps,omitempty"`
 }
 
 // InvoicesState is persisted as the `invoices` member of the Fees store.
@@ -190,4 +192,27 @@ func (b *InvoiceBatchApproval) wasDispatched(id string) bool {
 		}
 	}
 	return false
+}
+
+func (b *InvoiceBatchApproval) oneTapAt(id string) *int64 {
+	if b == nil || b.OneTapTaps == nil {
+		return nil
+	}
+	if ts, ok := b.OneTapTaps[id]; ok {
+		v := ts
+		return &v
+	}
+	return nil
+}
+
+func (b *InvoiceBatchApproval) recordOneTap(id string, atMs int64) bool {
+	if b == nil {
+		return false
+	}
+	if b.OneTapTaps == nil {
+		b.OneTapTaps = map[string]int64{}
+	}
+	_, existed := b.OneTapTaps[id]
+	b.OneTapTaps[id] = atMs
+	return !existed
 }

@@ -77,16 +77,16 @@ Then show the two things owners remember: if the owner writes "10 hair colour" a
 
 ## 6. Price
 
-Three payments, three different people. Keep them apart. The amounts are from Geometer's price list of 21 November 2026.
+Three payments, three different people. Keep them apart. The amounts are from Geometer's price list of 13 December 2026.
 
 | Who pays | Who gets it | What for | Amount |
 | --- | --- | --- | --- |
-| You | Geometer | Each live shop, each month | ₹299 |
-| The shop | You | Looking after it each month (a starting point; you decide) | ₹999 to ₹1,499 |
-| The shop | You | Setup, once. You keep all of it. | ₹1,999 to ₹2,999 |
+| You | Geometer | Each live shop, each month | ₹399 |
+| The shop | You | Looking after it each month (a starting point; you decide) | ₹1,200 to ₹2,000 |
+| The shop | You | Setup, once. You keep all of it. | ₹2,000 to ₹3,500 |
 | The shop, from its own Gupshup wallet | Gupshup and WhatsApp, at cost | Message fees (an estimate, not a price) | about ₹295 per shop per month |
 
-1. **Geometer's fee: ₹299 per live shop per month, before GST.** Extra messages are charged only with your yes.
+1. **Geometer's fee: ₹399 per live shop per month, before GST.** Extra messages are charged only with your yes.
 2. **The shop's price: a starting point; you decide.** The monthly amount is the price of your care: the first-month check-in, the tuning, the fixes and the report. Setup is paid once.
 3. **Write the price down** in the shop terms. No surprise charges; the shop can cancel with one message.
 4. **When to take money:** Stock orders is not live anywhere, so take no setup fee or first month and give no start date. Ask for a letter of intent.

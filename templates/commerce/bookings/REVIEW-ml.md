@@ -720,8 +720,8 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `plan.names.operations` | ഓപ്പറേഷൻസ് | Operations |  |
 | `plan.is` | ഈ കട Business പ്ലാനിലാണ്. | This shop is on the Business plan. |  |
 | `plan.included` | ഓരോ മാസവും 3000 ഉപഭോക്തൃ സന്ദേശങ്ങൾ ഉൾപ്പെടുന്നു. | 3000 customer messages a month are included. |  |
-| `plan.price` | പ്ലാൻ വില: മാസം ₹299, GST ഒഴികെ. | Plan price: ₹299 a month, before GST. |  |
-| `plan.priceBuilder` | ബിൽഡർ ലൈസൻസ്: പ്രവർത്തിക്കുന്ന ഓരോ ക്ലയന്റ് ബിസിനസിനും മാസം ₹199, പ്ലാൻ ഏതായാലും, GST ഒഴികെ. | Builder licence: ₹199 a month for each live client business, whatever the plan, before GST. |  |
+| `plan.price` | പ്ലാൻ വില: മാസം ₹399, GST ഒഴികെ. | Plan price: ₹399 a month, before GST. |  |
+| `plan.priceBuilder` | ബിൽഡർ ലൈസൻസ്: പ്രവർത്തിക്കുന്ന ഓരോ ക്ലയന്റ് ബിസിനസിനും മാസം ₹299, പ്ലാൻ ഏതായാലും, GST ഒഴികെ. | Builder licence: ₹299 a month for each live client business, whatever the plan, before GST. |  |
 | `plan.builderLicence` | ബിൽഡർ ലൈസൻസ് | Builder licence |  |
 | `plan.priceNote` | ഒരു കട ആ മാസം കുറഞ്ഞത് 15 ദിവസം പ്രവർത്തിച്ചാൽ ആ മാസം കണക്കിൽ വരും. | A shop counts for a month when it was live on 15 or more days. |  |
 | `plan.innovator` | ഇന്നൊവേറ്റർ | Innovator |  |
@@ -1927,6 +1927,7 @@ What to look for first: (1) is each line something a shop owner or a young Opera
 | `preset.clinic.prefill.services.1.names` | കൺസൾട്ടേഷൻ | Consultation |  |
 | `preset.clinic.prefill.services.2.names` | ഫിസിയോതെറാപ്പി സെഷൻ | Physiotherapy session |  |
 | `preset.clinic.prefill.services.3.names` | ഫോളോ-അപ്പ് സന്ദർശനം | Follow-up visit |  |
+| `preset.distributor-invoices.name` | ഡിസ്ട്രിബ്യൂട്ടർ അല്ലെങ്കിൽ മൊത്തക്കച്ചവടം: ബിൽ ഫോളോ-അപ്പ് | Distributor or wholesaler: invoice follow-up |  |
 | `preset.hardware.name` | ഹാർഡ്‌വെയറും ഇലക്ട്രിക്കൽസും, എനിക്കായി ഒന്ന് മാറ്റിവയ്ക്കൂ | Hardware and electricals, keep one for me |  |
 | `preset.hardware.prefill.menu.1.names` | എൽഇഡി ബൾബ് 9W | LED bulb 9W |  |
 | `preset.hardware.prefill.menu.2.names` | എക്സ്റ്റൻഷൻ ബോർഡ് 4-വേ | Extension board 4-way |  |

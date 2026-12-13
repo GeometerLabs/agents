@@ -204,6 +204,8 @@ func (a *Agent) onOwnerAction(ev map[string]any) error {
 		}
 		a.pageAction(nil, outcome, action, notes, map[string]any{"case": caseID})
 		return nil
+	case "invoice_prepare", "invoice_approve", "invoice_send", "invoice_paid", "invoice_dispute", "invoice_clear", "invoice_stop":
+		return a.onOwnerInvoiceAction(ev)
 	}
 	var item *ownerItem
 	for _, x := range ownerItems(a.settings, a.store) {
@@ -311,6 +313,13 @@ func (a *Agent) onOwnerPageMessage(ev map[string]any) error {
 	// the credit book's words typed on the owner's page are read as on WhatsApp, before (and without) the assistant (credit.go); the answer goes to the owner as the WhatsApp one does
 	if text, _ := ev["text"].(string); a.credit() && !voice && text != "" {
 		if taken, err := a.creditOwnerText(text, ""); err != nil || taken {
+			return err
+		}
+	}
+	// invoice follow-up commands/CSV posted from the owner's page reuse the exact deterministic owner parser
+	if text, _ := ev["text"].(string); a.invoices() && !voice && text != "" {
+		id, _ := ev["id"].(string)
+		if taken, err := a.invoicesOwnerMessage(messaging.InboundMessage{ID: "owner-page:" + id, From: a.owner(), Text: text, Timestamp: a.now()}); err != nil || taken {
 			return err
 		}
 	}

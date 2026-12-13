@@ -44,6 +44,44 @@ export interface Student {
   adult?: boolean;
 }
 
+export interface InvoiceSeed {
+  invoiceNo: string;
+  buyerName: string;
+  buyerPhone: string;
+  amountInr: number;
+  /** Due date as YYYY-MM-DD. */
+  dueDate: string;
+  billRef?: string;
+  language?: Language;
+}
+
+export type InvoiceDeliveryMode = "manual" | "whatsapp";
+
+export interface InvoicesSettings {
+  companyName: string;
+  /** Display only; no tax calculation is performed. */
+  gstin?: string;
+  defaultDueDays: number;
+  /** Sorted whole offsets relative to due date, e.g. [-3, 0, 5, 10]. */
+  reminderScheduleDays: number[];
+  reminderHour: number;
+  maxRemindersPerInvoice: number;
+  requireBatchApproval: boolean;
+  allowBillAttachment: boolean;
+  maxInvoiceInr: number;
+  /** Undefined (auto: manual when WhatsApp is absent, else whatsapp), "manual" (one-tap wa.me), or "whatsapp". */
+  deliveryMode?: InvoiceDeliveryMode;
+  seed: InvoiceSeed[];
+}
+
+export const INVOICE_DEFAULT_DUE_DAYS = 15;
+export const INVOICE_DEFAULT_REMINDER_SCHEDULE: readonly number[] = [-3, 0, 5, 10];
+export const INVOICE_DEFAULT_REMINDER_HOUR = 10;
+export const INVOICE_DEFAULT_MAX_REMINDERS = 4;
+export const INVOICE_DEFAULT_MAX_INR = 500_000;
+export const INVOICE_MAX_SEED_COUNT = 500;
+export const INVOICE_BATCH = "invoice";
+
 export interface Settings {
   name: string;
   address?: string;
@@ -102,6 +140,11 @@ export interface Settings {
    * `due` is not asked for. Left out: the centre is exactly the Fees centre it was, and nothing of src/credit/ runs for it.
    */
   creditBook?: CreditBookSettings;
+  /**
+   * Outstanding invoice follow-up (W1.1, go/internal/fees/invoices_settings.go): each open invoice becomes one Due under "invoice", reusing Fees' payment links,
+   * owner-marked UPI/NEFT/cash records, verified-payment stop, refunds through Guard, and accounting. With it, `batches` and `students` are empty and `due` is not asked for.
+   */
+  invoices?: InvoicesSettings;
 }
 
 export type SettingsResult = { ok: true; settings: Settings } | { ok: false; errors: string[] };
@@ -117,9 +160,12 @@ export function validateSettings(input: unknown): SettingsResult {
   const errors: string[] = [];
   if (!isObj(input)) return { ok: false, errors: ["The settings must be an object with the centre's name, batches, students and so on."] };
 
-  unknownKeys(input, ["name", "address", "timezone", "languages", "batches", "students", "due", "joiningMidMonth", "lateFeeInr", "reminders", "partPayments", "waiver", "refund", "payment", "owner", "approvers", "assistant", "classes", "creditBook"], "the settings", errors);
-  // the credit book (src/credit/settings.ts): with it there are no batches, no students and no due day to ask for; what it refuses is said at the end, by its own reader
+  unknownKeys(input, ["name", "address", "timezone", "languages", "batches", "students", "due", "joiningMidMonth", "lateFeeInr", "reminders", "partPayments", "waiver", "refund", "payment", "owner", "approvers", "assistant", "classes", "creditBook", "invoices"], "the settings", errors);
+  // the credit book (src/credit/settings.ts) and invoices desk (invoices): with either there are no batches, no students and no due day to ask for; what each refuses is said at the end, by its own reader
   const credit = input.creditBook !== undefined;
+  const hasInvoices = input.invoices !== undefined;
+  if (credit && hasInvoices) errors.push('Choose only one mode block ("creditBook" or "invoices") per shop settings file.');
+  const special = credit || hasInvoices;
 
   const name = input.name;
   if (typeof name !== "string" || name.trim() === "") errors.push("Add the centre's name (\"name\").");
@@ -129,14 +175,14 @@ export function validateSettings(input: unknown): SettingsResult {
   if (typeof timezone !== "string" || !isValidTimeZone(timezone)) errors.push(`The time zone ${JSON.stringify(timezone)} is not one I know. Use a name like "Asia/Kolkata".`);
 
   const languages = readLanguages(input.languages, errors);
-  const batches = credit ? [] : readBatches(input.batches, languages, errors);
+  const batches = special ? [] : readBatches(input.batches, languages, errors);
   const owner = readOwner(input.owner, errors);
-  const students = credit ? [] : readStudents(input.students, batches, languages, owner?.whatsapp, errors);
+  const students = special ? [] : readStudents(input.students, batches, languages, owner?.whatsapp, errors);
   const joiningMidMonth = input.joiningMidMonth ?? "usual";
   if (!JOINING_RULES.includes(joiningMidMonth as JoiningRule)) errors.push(`The rule for a student who joins mid-month ("joiningMidMonth") must be one of ${JOINING_RULES.map((r) => `"${r}"`).join(", ")}.`);
 
   const cheapest = batches.length > 0 ? Math.min(...batches.map((b) => b.monthlyFeeInr)) : undefined;
-  const due = credit && input.due === undefined ? { day: 1, graceDays: 0 } : readDue(input.due, errors);
+  const due = special && input.due === undefined ? { day: 1, graceDays: 0 } : readDue(input.due, errors);
   const lateFeeInr = input.lateFeeInr === undefined ? 0 : readWhole(input.lateFeeInr, "the late fee (\"lateFeeInr\")", 0, cheapest ?? 1_000_000, errors, cheapest !== undefined ? `a late fee is never more than the cheapest monthly fee (₹${cheapest})` : undefined);
   const reminders = readReminders(input.reminders, errors);
   const partPayments = readPartPayments(input.partPayments, cheapest, errors);
@@ -147,8 +193,9 @@ export function validateSettings(input: unknown): SettingsResult {
   if (approvers) for (const p of approvers.people) if (students.some((s) => s.parent === p.whatsapp)) errors.push(`approvers: ${p.id}'s number is a parent's. A person who approves refunds answers from their own number, not a parent's.`);
 
   const assistant = readAssistantSettings(input.assistant, errors);
-  const classes = credit ? undefined : readClasses(input.classes, batches, errors);
+  const classes = special ? undefined : readClasses(input.classes, batches, errors);
   const creditBook = readCreditBook(input.creditBook, { languages, ownerWhatsapp: owner?.whatsapp, input }, errors);
+  const invoices = readInvoices(input.invoices, { languages, ownerWhatsapp: owner?.whatsapp, fallbackName: typeof name === "string" ? name.trim() : "", input }, errors);
   if (errors.length > 0) return { ok: false, errors };
   const settings: Settings = {
     name: (name as string).trim(), timezone: timezone as string, languages, batches, students,
@@ -162,6 +209,7 @@ export function validateSettings(input: unknown): SettingsResult {
   if (assistant) settings.assistant = assistant;
   if (classes) settings.classes = classes;
   if (creditBook) settings.creditBook = creditBook;
+  if (invoices) settings.invoices = invoices;
   return { ok: true, settings };
 }
 
@@ -181,8 +229,11 @@ export function batchName(batch: Batch, language: Language): string {
 
 export const batchOf = (settings: Settings, student: Student): Batch => settings.batches.find((b) => b.id === student.batchId)!;
 
-/** The most any one payment link can be for, in rupees: the dearest batch's fee with the late fee on top; in a credit book, the most one account may show. */
-export const highestDueInr = (settings: Settings): number => settings.creditBook ? settings.creditBook.maxPerPersonInr : Math.max(...settings.batches.map((b) => b.monthlyFeeInr)) + settings.lateFeeInr;
+/** The most any one payment link can be for, in rupees: the dearest batch's fee with the late fee on top; in a credit book, the most one account may show; in an invoices desk, the max invoice amount. */
+export const highestDueInr = (settings: Settings): number =>
+  settings.creditBook ? settings.creditBook.maxPerPersonInr
+  : settings.invoices ? settings.invoices.maxInvoiceInr
+  : Math.max(...settings.batches.map((b) => b.monthlyFeeInr)) + settings.lateFeeInr;
 
 /** The least any one payment link can be for, in rupees. A link is made for what is still owed, which can be a rupee. */
 export const LOWEST_LINK_INR = 1;
@@ -353,4 +404,155 @@ function readOwner(v: unknown, errors: string[]): Settings["owner"] | undefined 
   const languageOk = LANGUAGES.includes(language as Language);
   if (!languageOk) errors.push(`The owner's language ("owner.language") must be one of ${languageList()}.`);
   return typeof whatsapp === "string" && PHONE.test(whatsapp) && languageOk ? { whatsapp, language: language as Language } : undefined;
+}
+
+/** Read the optional `invoices` block (matching go/internal/fees/invoices_settings.go). Undefined when omitted. */
+function readInvoices(v: unknown, ctx: { languages: Language[]; ownerWhatsapp?: string; fallbackName: string; input: Obj }, errors: string[]): InvoicesSettings | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v)) { errors.push('The invoices block ("invoices") must be an object like {"companyName": "...", "requireBatchApproval": true}.'); return undefined; }
+  unknownKeys(v, ["companyName", "gstin", "defaultDueDays", "reminderScheduleDays", "reminderHour", "maxRemindersPerInvoice", "requireBatchApproval", "allowBillAttachment", "maxInvoiceInr", "deliveryMode", "seed"], "the invoices settings", errors);
+
+  let companyName = ctx.fallbackName;
+  if (v.companyName !== undefined && v.companyName !== null) {
+    if (typeof v.companyName !== "string" || v.companyName.trim() === "") errors.push('The company name ("invoices.companyName") must be non-empty text.');
+    else companyName = v.companyName.trim();
+  }
+  let gstin: string | undefined;
+  if (v.gstin !== undefined && v.gstin !== null) {
+    if (typeof v.gstin !== "string") errors.push('The GSTIN ("invoices.gstin") must be text (display only; no tax calculation is performed).');
+    else if (v.gstin.trim() !== "") gstin = v.gstin.trim();
+  }
+  const defaultDueDays = v.defaultDueDays === undefined || v.defaultDueDays === null
+    ? INVOICE_DEFAULT_DUE_DAYS
+    : (readWhole(v.defaultDueDays, 'default due days ("invoices.defaultDueDays")', 0, 180, errors) ?? INVOICE_DEFAULT_DUE_DAYS);
+
+  let reminderScheduleDays = [...INVOICE_DEFAULT_REMINDER_SCHEDULE];
+  if (v.reminderScheduleDays !== undefined && v.reminderScheduleDays !== null) {
+    const list = v.reminderScheduleDays;
+    const seen = new Set<number>();
+    const days: number[] = [];
+    let good = Array.isArray(list) && list.length > 0 && list.length <= 12;
+    if (good) {
+      for (const item of list as unknown[]) {
+        if (!isWhole(item) || item < -30 || item > 120 || seen.has(item)) { good = false; break; }
+        seen.add(item);
+        days.push(item);
+      }
+    }
+    if (!good) errors.push('Reminder schedule days ("invoices.reminderScheduleDays") must be a unique list of whole offsets from -30 to 120, for example [-3, 0, 5, 10].');
+    else reminderScheduleDays = days.sort((a, b) => a - b);
+  }
+
+  const reminderHour = v.reminderHour === undefined || v.reminderHour === null
+    ? INVOICE_DEFAULT_REMINDER_HOUR
+    : (readWhole(v.reminderHour, 'reminder hour ("invoices.reminderHour")', 6, 21, errors) ?? INVOICE_DEFAULT_REMINDER_HOUR);
+
+  const maxRemindersPerInvoice = v.maxRemindersPerInvoice === undefined || v.maxRemindersPerInvoice === null
+    ? INVOICE_DEFAULT_MAX_REMINDERS
+    : (readWhole(v.maxRemindersPerInvoice, 'max reminders per invoice ("invoices.maxRemindersPerInvoice")', 1, 12, errors) ?? INVOICE_DEFAULT_MAX_REMINDERS);
+
+  let requireBatchApproval = true;
+  if (v.requireBatchApproval !== undefined && v.requireBatchApproval !== null) {
+    if (typeof v.requireBatchApproval !== "boolean") errors.push('"invoices.requireBatchApproval" must be true or false.');
+    else requireBatchApproval = v.requireBatchApproval;
+  }
+
+  let allowBillAttachment = false;
+  if (v.allowBillAttachment !== undefined && v.allowBillAttachment !== null) {
+    if (typeof v.allowBillAttachment !== "boolean") errors.push('"invoices.allowBillAttachment" must be true or false.');
+    else allowBillAttachment = v.allowBillAttachment;
+  }
+
+  const maxInvoiceInr = v.maxInvoiceInr === undefined || v.maxInvoiceInr === null
+    ? INVOICE_DEFAULT_MAX_INR
+    : (readWhole(v.maxInvoiceInr, 'max invoice amount ("invoices.maxInvoiceInr")', 1, 10_000_000, errors) ?? INVOICE_DEFAULT_MAX_INR);
+
+  let deliveryMode: InvoiceDeliveryMode | undefined;
+  if (v.deliveryMode !== undefined && v.deliveryMode !== null) {
+    const s = typeof v.deliveryMode === "string" ? v.deliveryMode.trim().toLowerCase() : "";
+    if (typeof v.deliveryMode !== "string" || (s !== "manual" && s !== "whatsapp")) {
+      errors.push('Delivery mode ("invoices.deliveryMode") must be "manual" (one-tap WhatsApp send) or "whatsapp".');
+    } else {
+      deliveryMode = s;
+    }
+  }
+
+  const seed: InvoiceSeed[] = [];
+  if (v.seed !== undefined && v.seed !== null) {
+    if (!Array.isArray(v.seed) || v.seed.length > INVOICE_MAX_SEED_COUNT) {
+      errors.push(`Initial invoices ("invoices.seed") must be a list of at most ${INVOICE_MAX_SEED_COUNT} objects.`);
+    } else {
+      const seenNo = new Set<string>();
+      v.seed.forEach((raw, i) => {
+        const label = `Invoice number ${i + 1}`;
+        if (!isObj(raw)) { errors.push(`${label} in "invoices.seed" must be an object.`); return; }
+        unknownKeys(raw, ["invoiceNo", "buyerName", "buyerPhone", "amountInr", "dueDate", "billRef", "language"], label, errors);
+        const invNo = typeof raw.invoiceNo === "string" ? raw.invoiceNo.trim() : "";
+        let invNoOk = true;
+        if (invNo === "" || invNo.length > 64) { errors.push(`${label} needs a non-empty invoice number ("invoiceNo").`); invNoOk = false; }
+        else if (seenNo.has(invNo.toLowerCase())) { errors.push(`Invoice number ${JSON.stringify(invNo)} appears twice in "invoices.seed".`); invNoOk = false; }
+        else seenNo.add(invNo.toLowerCase());
+
+        const bName = typeof raw.buyerName === "string" ? raw.buyerName.trim() : "";
+        if (bName === "" || bName.length > 80) errors.push(`${label} needs a buyer name ("buyerName").`);
+
+        const bPhone = typeof raw.buyerPhone === "string" ? raw.buyerPhone : "";
+        const phoneOk = PHONE.test(bPhone) && bPhone !== ctx.ownerWhatsapp;
+        if (!PHONE.test(bPhone)) errors.push(`${label} needs a valid WhatsApp number ("buyerPhone"), for example +919800000000.`);
+        else if (bPhone === ctx.ownerWhatsapp) errors.push(`${label}: buyerPhone cannot be the owner's WhatsApp number.`);
+
+        const amtOk = isWhole(raw.amountInr) && raw.amountInr >= 1 && raw.amountInr <= maxInvoiceInr;
+        if (!amtOk) errors.push(`${label} needs an amount ("amountInr") in whole rupees from 1 to ${maxInvoiceInr}.`);
+
+        const dueStr = typeof raw.dueDate === "string" ? raw.dueDate : "";
+        const dueOk = parseJoined(dueStr) !== undefined;
+        if (!dueOk) errors.push(`${label} needs a valid due date ("dueDate") written as YYYY-MM-DD.`);
+
+        const billRef = typeof raw.billRef === "string" ? raw.billRef.trim() : "";
+        if (raw.billRef !== undefined && raw.billRef !== null && typeof raw.billRef !== "string") errors.push(`${label}'s bill reference ("billRef") must be text.`);
+
+        let lang: Language | undefined;
+        if (raw.language !== undefined && raw.language !== null) {
+          if (typeof raw.language !== "string" || !LANGUAGES.includes(raw.language as Language) || !ctx.languages.includes(raw.language as Language)) {
+            errors.push(`${label}'s language ("language") must be one of the shop's languages.`);
+          } else {
+            lang = raw.language as Language;
+          }
+        }
+
+        if (invNoOk && bName !== "" && bName.length <= 80 && phoneOk && amtOk && dueOk) {
+          seed.push({
+            invoiceNo: invNo,
+            buyerName: bName,
+            buyerPhone: bPhone,
+            amountInr: raw.amountInr as number,
+            dueDate: dueStr,
+            ...(billRef !== "" ? { billRef } : {}),
+            ...(lang ? { language: lang } : {}),
+          });
+        }
+      });
+    }
+  }
+
+  if (ctx.input.batches !== undefined || ctx.input.students !== undefined) {
+    errors.push('An invoices desk ("invoices") has no batches or students: leave "batches" and "students" out.');
+  }
+  if (ctx.input.classes !== undefined) {
+    errors.push('An invoices desk ("invoices") has no classes: leave "classes" out.');
+  }
+
+  return {
+    companyName,
+    ...(gstin ? { gstin } : {}),
+    defaultDueDays,
+    reminderScheduleDays,
+    reminderHour,
+    maxRemindersPerInvoice,
+    requireBatchApproval,
+    allowBillAttachment,
+    maxInvoiceInr,
+    ...(deliveryMode ? { deliveryMode } : {}),
+    seed,
+  };
 }

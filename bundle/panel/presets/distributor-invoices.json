@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "distributor-invoices",
+  "names": {
+    "en": "Distributor or wholesaler: invoice follow-up",
+    "hi": "डिस्ट्रीब्यूटर या थोक विक्रेता: बिल फ़ॉलो-अप",
+    "ml": "ഡിസ്ട്രിബ്യൂട്ടർ അല്ലെങ്കിൽ മൊത്തക്കച്ചവടം: ബിൽ ഫോളോ-അപ്പ്",
+    "kn": "ವಿತರಕರು ಅಥವಾ ಸಗಟು ವ್ಯಾಪಾರಿ: ಬಿಲ್ ಫಾಲೋ-ಅಪ್"
+  },
+  "template": "fees",
+  "variant": "invoices",
+  "prefill": {
+    "invoices": {
+      "defaultDueDays": 15,
+      "reminderScheduleDays": [-3, 0, 5, 10],
+      "reminderHour": 10,
+      "maxRemindersPerInvoice": 4,
+      "maxInvoiceInr": 500000,
+      "requireBatchApproval": true,
+      "allowBillAttachment": false,
+      "deliveryMode": "manual"
+    }
+  },
+  "character": {
+    "personality": "brief",
+    "paint": "blue"
+  }
+}

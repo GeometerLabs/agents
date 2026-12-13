@@ -71,6 +71,8 @@ import { CSRF_HEADER, csrfMatches, ownerSessionRoute } from "./owner-session.ts"
 import type { PagesFile } from "./pages-file.ts";
 import { MAX_VOICE_BYTES } from "./owner-audio.ts";
 import { OWNER_MESSAGE_MAX } from "./events.ts";
+import type { OwnerActionName } from "./events.ts";
+import { normalisePhone } from "./contact.ts";
 import { OWNER_APP_SW, ownerAppManifest } from "../assistant/app/pwa.ts";
 import { CUSTOMER_SW, customerAlertsBox, ownerAlertsBox, ALERT_WORDS } from "../push/pages.ts";
 import { OWNER_CHOICES } from "../push/store.ts";
@@ -575,8 +577,15 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
   }
 
   type OwnerResult = "done" | "sent" | "changed" | "expired" | "error" | "denied_link";
+  const isValidWaUrl = (u: string): boolean => {
+    if (!u.startsWith("https://wa.me/") || /[\r\n\u0000-\u001f]/u.test(u)) return false;
+    try {
+      const parsed = new URL(u);
+      return parsed.origin === "https://wa.me" && /^\/\d{7,15}$/u.test(parsed.pathname);
+    } catch { return false; }
+  };
   /** One answer, to the authority it belongs to. The result names what happened; nothing is done unless the authority found exactly what was shown. */
-  async function ownerAnswer(shop: FrontShop, token: OwnerCred, state: NonNullable<Awaited<ReturnType<typeof ownerState>>>, a: { source?: unknown; action?: unknown; case?: unknown; digest?: unknown; amount?: unknown }): Promise<OwnerResult> {
+  async function ownerAnswer(shop: FrontShop, token: OwnerCred, state: NonNullable<Awaited<ReturnType<typeof ownerState>>>, a: { source?: unknown; action?: unknown; case?: unknown; digest?: unknown; amount?: unknown; via?: unknown; reason?: unknown }): Promise<OwnerResult> {
     const action = typeof a.action === "string" ? a.action : ""; const theCase = typeof a.case === "string" ? a.case : ""; const digest = typeof a.digest === "string" ? a.digest : "";
     if (!/^[0-9a-f]{32}$/u.test(digest)) return "changed";
     try {
@@ -631,6 +640,65 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
         if (r === "refused") return "denied_link";
         const deadline = Date.now() + (options.waitMs ?? 3_000);
         while (Date.now() < deadline) { const now = await shop.backend.owner(token); if (!now || !(now.classes?.pending.some((c) => c.digest === digest) || now.classes?.doubts.some((d) => d.digest === digest))) return "done"; await new Promise((r2) => setTimeout(r2, 200)); }
+        return "sent";
+      }
+      // Invoices (go/internal/fees invoices_page.go): prepare batch, approve batch, mark paid (full/partial + mode), dispute, clear dispute, STOP opt-out
+      if (action === "invoice_prepare") {
+        if (theCase !== "invoices" || state.view.invoices?.prepareDigest !== digest) return "changed";
+        const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
+        if (r === "refused") return "denied_link";
+        const deadline = Date.now() + (options.waitMs ?? 3_000);
+        while (Date.now() <= deadline) {
+          const now = await shop.backend.owner(token);
+          if (!now || now.invoices?.prepareDigest !== digest || (state.view.invoices?.pendingBatch === undefined && now.invoices?.pendingBatch !== undefined)) return "done";
+          await new Promise((r2) => setTimeout(r2, 200));
+        }
+        return "sent";
+      }
+      if (action === "invoice_approve") {
+        if (state.view.invoices?.pendingBatch?.batchId !== theCase || state.view.invoices.pendingBatch.digest !== digest) return "changed";
+        const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
+        if (r === "refused") return "denied_link";
+        const deadline = Date.now() + (options.waitMs ?? 3_000);
+        while (Date.now() <= deadline) {
+          const now = await shop.backend.owner(token);
+          if (!now || now.invoices?.pendingBatch?.digest !== digest) return "done";
+          await new Promise((r2) => setTimeout(r2, 200));
+        }
+        return "sent";
+      }
+      if (action === "invoice_paid" || action === "invoice_dispute" || action === "invoice_clear" || action === "invoice_stop") {
+        const row = state.view.invoices?.invoices.find((inv) => inv.invoiceId === theCase && inv.digest === digest);
+        if (!row) return "changed";
+        if (action === "invoice_paid") {
+          if (row.status !== "open" || row.balanceInr <= 0) return "changed";
+          const typed = typeof a.amount === "string" || typeof a.amount === "number" ? String(a.amount).trim() : "";
+          const partPaise = typed === "" ? undefined : /^\d{1,9}$/u.test(typed) ? Number(typed) * 100 : -1;
+          if (partPaise !== undefined && (partPaise < 100 || partPaise > row.balanceInr * 100)) return "changed";
+          const rawVia = typeof a.via === "string" ? a.via.trim().toLowerCase() : "";
+          const via = rawVia === "neft" || rawVia === "upi" || rawVia === "cash" || rawVia === "bank" ? rawVia : undefined;
+          const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest, ...(partPaise !== undefined ? { amountPaise: partPaise } : {}), ...(via ? { via } : {}) }], token);
+          if (r === "refused") return "denied_link";
+        } else if (action === "invoice_dispute") {
+          if (row.status !== "open" || row.balanceInr <= 0) return "changed";
+          const reason = typeof a.reason === "string" ? a.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 200) : "";
+          const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest, ...(reason ? { reason } : {}) }], token);
+          if (r === "refused") return "denied_link";
+        } else if (action === "invoice_clear") {
+          if (row.status !== "disputed") return "changed";
+          const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
+          if (r === "refused") return "denied_link";
+        } else {
+          if (row.optedOut) return "changed";
+          const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
+          if (r === "refused") return "denied_link";
+        }
+        const deadline = Date.now() + (options.waitMs ?? 3_000);
+        while (Date.now() <= deadline) {
+          const now = await shop.backend.owner(token);
+          if (!now || !now.invoices?.invoices.some((inv) => inv.invoiceId === theCase && inv.digest === digest)) return "done";
+          await new Promise((r2) => setTimeout(r2, 200));
+        }
         return "sent";
       }
       const shown = state.view.items.find((i) => i.case === theCase && i.digest === digest && i.actions.includes(action));
@@ -693,7 +761,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     /** A signed-in owner's POST must carry the session's form token; the panel's link is its own secret and needs none. */
     const csrfOk = (given: unknown) => o.csrf === undefined || (typeof token === "object" && "session" in token && csrfMatches(token.session, given));
     // item 11e: the owner's app lives at the same base: the page also at "<base>/" (a service worker controls only pages inside its scope, <base>/), and its four routes
-    const routes: Record<string, string> = { "": "GET", "/": "GET", "/answer": "POST", "/api/v1/state": "GET", "/api/v1/answer": "POST", "/manifest.webmanifest": "GET", "/sw.js": "GET", "/talk": "POST", "/credit": "POST", "/voice": "POST", "/limits": "GET", "/limits/set": "POST", "/listings": "GET", "/listings/op": "POST", "/stock": "GET", "/stock/op": "POST", "/listings/photo": "POST", "/push/subscribe": "POST", "/push/unsubscribe": "POST", "/push/choice": "POST", "/leave": "POST", "/phones": "GET", "/phones/remove": "POST", "/phones/dismiss": "POST", "/phones/cancel": "POST", "/phones/codes": "POST", "/phones/add": "POST", "/phones/alert-stop": "POST" };
+    const routes: Record<string, string> = { "": "GET", "/": "GET", "/answer": "POST", "/send": "POST", "/invoices": "POST", "/api/v1/state": "GET", "/api/v1/answer": "POST", "/manifest.webmanifest": "GET", "/sw.js": "GET", "/talk": "POST", "/credit": "POST", "/voice": "POST", "/limits": "GET", "/limits/set": "POST", "/listings": "GET", "/listings/op": "POST", "/stock": "GET", "/stock/op": "POST", "/listings/photo": "POST", "/push/subscribe": "POST", "/push/unsubscribe": "POST", "/push/choice": "POST", "/leave": "POST", "/phones": "GET", "/phones/remove": "POST", "/phones/dismiss": "POST", "/phones/cancel": "POST", "/phones/codes": "POST", "/phones/add": "POST", "/phones/alert-stop": "POST" };
     // the accountant's files: <owner app>/accounting/<period>/<file>, for the signed-in owner's session only (handled below, once the session is known good)
     const accounting = /^\/accounting\/([^/]+)(?:\/([^/]+))?$/u.exec(sub);
     // block S: the owner's own view of one of their photos, by its id (a draft's, a waiting one): <owner app>/listings/p/<id>
@@ -965,6 +1033,61 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
       if (r === "refused") return gone();
       return redirect(res, `${base}/?lang=${language}#credit-h`);
     }
+    // Reusable One-Tap WhatsApp send: verifies CSRF and digest, submits the owner_action so the runtime runs its live gate, polls until confirmed, and only then 303 redirects to https://wa.me/...
+    if (sub === "/send") {
+      const form = new URLSearchParams((await readBody(req, MAX_FORM)) ?? "");
+      if (!csrfOk(form.get("csrf"))) return sendHtml(res, 403, "<!doctype html><p>Forms from another page are refused.</p>");
+      const action = form.get("action") ?? "";
+      const theCase = form.get("case") ?? "";
+      const digest = form.get("digest") ?? "";
+      const blocked = () => redirect(res, `${base}?lang=${language}&n=changed#invoices-h`);
+      if (!/^[0-9a-f]{32}$/u.test(digest)) return blocked();
+      const item = state.view.oneTap?.find((x) => x.case === theCase && x.action === action && x.digest === digest);
+      if (!item || !isValidWaUrl(item.waUrl)) return blocked();
+      const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action: action as OwnerActionName, case: theCase, digest }], token);
+      if (r === "refused") return gone();
+      const waitMs = options.waitMs ?? 3_000;
+      const pollMs = Math.min(200, Math.max(10, Math.floor(waitMs / 10)));
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        const now = await shop.backend.owner(token);
+        if (!now) return gone();
+        const updated = now.oneTap?.find((x) => x.case === theCase && x.action === action);
+        if (!updated) return blocked();
+        const confirmed = updated.tappedAtMs !== undefined && (updated.tappedAtMs !== item.tappedAtMs || (updated.digest !== digest && updated.amountPaise === item.amountPaise));
+        if (confirmed) return isValidWaUrl(updated.waUrl) ? redirect(res, updated.waUrl) : blocked();
+        if (updated.digest !== digest) return blocked();
+        if (Date.now() >= deadline) break;
+        await new Promise((r2) => setTimeout(r2, pollMs));
+      }
+      return blocked();
+    }
+    // Invoices quick-add and CSV import: formats deterministic owner_message commands read by the runtime's invoice rules (never a model).
+    if (sub === "/invoices") {
+      if (!state.view.invoices) return sendHtml(res, 404, "<!doctype html><p>There is nothing here.</p>");
+      const form = new URLSearchParams((await readBody(req, MAX_FORM)) ?? "");
+      if (!csrfOk(form.get("csrf"))) return sendHtml(res, 403, "<!doctype html><p>Forms from another page are refused.</p>");
+      const mode = form.get("mode");
+      let text = "";
+      if (mode === "csv") {
+        const rawCsv = (form.get("csv") ?? "").replace(/\r\n?/gu, "\n").trim();
+        if (rawCsv.length > 0) text = /^(?:import\s+)?csv\n/iu.test(rawCsv) ? rawCsv : `csv\n${rawCsv}`;
+      } else if (mode === "single") {
+        const buyer = (form.get("buyer") ?? "").replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/gu, " ").trim();
+        const rawPhone = (form.get("phone") ?? "").trim();
+        const phone = normalisePhone(rawPhone) ?? (/^\+\d{10,15}$/u.test(rawPhone) ? rawPhone : undefined);
+        const invoiceNo = (form.get("invoiceNo") ?? "").trim();
+        const amount = (form.get("amount") ?? "").trim();
+        const dueDate = (form.get("dueDate") ?? "").trim();
+        if (buyer.length > 0 && buyer.length <= 80 && phone && /^[A-Za-z0-9/_-]{1,40}$/u.test(invoiceNo) && /^[1-9]\d{0,8}$/u.test(amount) && /^\d{4}-\d{2}-\d{2}$/u.test(dueDate)) {
+          text = `add ${buyer} ${phone} ${invoiceNo} ${amount} due ${dueDate}`;
+        }
+      }
+      if (text.length === 0) return redirect(res, `${base}?lang=${language}#invoices-h`);
+      const r = await shop.backend.submit([{ kind: "owner_message", id: randomUUID(), text }], token);
+      if (r === "refused") return gone();
+      return redirect(res, `${base}?lang=${language}#invoices-h`);
+    }
     if (app && sub === "/voice") {
       if (!app.listen || !shop.backend.ownerVoice) return sendJson(res, 404, { error: { code: "not_found", message: "Voice is not on for this shop's assistant." } });
       const type = String(req.headers["content-type"] ?? "");
@@ -992,7 +1115,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     if (sub === "/answer") {
       const form = new URLSearchParams((await readBody(req, MAX_FORM)) ?? "");
       if (!csrfOk(form.get("csrf"))) return sendHtml(res, 403, "<!doctype html><p>Forms from another page are refused.</p>");
-      const result = await ownerAnswer(shop, token, state, { source: form.get("source"), action: form.get("action"), case: form.get("case"), digest: form.get("digest"), amount: form.get("amount") });
+      const result = await ownerAnswer(shop, token, state, { source: form.get("source"), action: form.get("action"), case: form.get("case"), digest: form.get("digest"), amount: form.get("amount"), via: form.get("via"), reason: form.get("reason") });
       return redirect(res, `${base}?lang=${language}&n=${result}`);
     }
     const n = url.searchParams.get("n");

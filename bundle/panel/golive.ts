@@ -43,6 +43,14 @@ export type Unmet = "hand-check" | "deploy" | "limits" | "connections" | "settin
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+/** True when this shop runs Invoice follow-up in one-tap manual WhatsApp mode (no WhatsApp Business API or template approval required). */
+export function isManualInvoices(settings: unknown): boolean {
+  const s = settings as { invoices?: { deliveryMode?: string }; parts?: { name?: string; settings?: { invoices?: { deliveryMode?: string } } }[] } | undefined;
+  if (s?.invoices?.deliveryMode === "manual") return true;
+  if (Array.isArray(s?.parts) && s.parts.length > 0 && s.parts.every((p) => p?.name === "fees" && p?.settings?.invoices?.deliveryMode === "manual")) return true;
+  return false;
+}
+
 // Runs and keeps the go-live checks (hand check, connection checks) and decides "ready" only when every condition holds; the stored result is what the certificate and the confirm page read.
 export function createGoLive(config: PanelConfig, shops: Shops, store: Store) {
   const now = () => (config.now ?? Date.now)();
@@ -55,19 +63,23 @@ export function createGoLive(config: PanelConfig, shops: Shops, store: Store) {
   const stored = (shop: string) => store.read<StoredChecks>(`checks/${shop}.json`);
 
   function targetsFor(shop: string): ConnectionTargets | undefined {
-    if (!config.guardUrl) return undefined;
-    const meta = shops.meta(shop);
     // Only a shop that chose a gateway has a gateway account to check and a key to pin (B71): a UPI shop, or settings with no payment block, has none.
     const settings0 = shops.settings(shop);
     const gateway = gatewayOf(settings0?.payment);
     const runtime = shops.runtime(shop);
+    const hasCalendar = guardsOf(kindOf(shop), settings0).includes("calendar"); // B72: a shop on its own booking list has no calendar to check
+    const manualInvoices = isManualInvoices(settings0);
+    const needsWhatsApp = runtimeHasWhatsApp(runtime) && !manualInvoices;
+    // A manual-delivery invoices shop with no gateway and no calendar needs no external service Guards to go live.
+    if (manualInvoices && !needsWhatsApp && !gateway && !hasCalendar) return {};
+    if (!config.guardUrl) return undefined;
+    const meta = shops.meta(shop);
     const pins = shops.pins(shop);
     const wa = guardUrlFor(config, shop, "whatsapp") as string;
-    const hasCalendar = guardsOf(kindOf(shop), settings0).includes("calendar"); // B72: a shop on its own booking list has no calendar to check
     // A shop whose WhatsApp goes through Gupshup (runtime.json `provider`) has no Meta number read to make: its check is Gupshup's app read (checks.ts checkGupshup)
     const messaging = runtime?.services?.messaging;
-    // item 11h: a shop with no WhatsApp has no WhatsApp to check
-    const whatsapp = !runtimeHasWhatsApp(runtime) ? {} : messaging?.provider === "gupshup-selfserve"
+    // item 11h: a shop with no WhatsApp (or one-tap manual WhatsApp invoices) has no WhatsApp to check
+    const whatsapp = !needsWhatsApp ? {} : messaging?.provider === "gupshup-selfserve"
       ? { gupshupSelfServe: { baseUrl: wa, appName: String(messaging.appName ?? ""), ...(messaging.appId ? { appId: String(messaging.appId) } : {}) } }
       : messaging?.provider === "gupshup"
       ? { gupshup: { baseUrl: wa, appId: String(messaging.appId ?? "") } }

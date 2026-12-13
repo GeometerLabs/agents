@@ -24,6 +24,7 @@ import type { Bucket, Missing, Provider, Refusal, Row, Stop } from "../lib/wa-te
 import { guardUrlFor, readGuardAgentToken } from "./config.ts";
 import type { PanelConfig } from "./config.ts";
 import { rawSettings } from "./confirmations.ts";
+import { isManualInvoices } from "./golive.ts";
 import type { Shops } from "./shops.ts";
 import type { Store } from "./store.ts";
 import type { Template } from "./templates.ts";
@@ -70,8 +71,9 @@ export function createWaTemplates(config: PanelConfig, shops: Shops, store: Stor
   const stored = (shop: string) => store.read<WaState>(file(shop));
   const tails = new Map<string, Promise<void>>();
 
-  /** The provider for this shop through its Guard, or why there is none. `undefined`: the shop has no WhatsApp (nothing to show). */
+  /** The provider for this shop through its Guard, or why there is none. `undefined`: the shop has no WhatsApp (or runs manual one-tap invoices: nothing to show). */
   function providerFor(shop: string, mode: "read" | "submit"): { provider: Provider } | { blocked: Blocked } | undefined {
+    if (isManualInvoices(shops.settings(shop))) return undefined;
     const account = accountOf(shops.runtime(shop));
     if (!account) return undefined;
     const missing = missingFor(account, mode);
@@ -385,9 +387,12 @@ export function waChecksLine(lang: Language, v: WaView): { state: "ok" | "wait";
 }
 
 /** The go-live confirmation (English only, like the rest of that page): what the provider said, in a line, and the ones not approved. */
-export function waConfirmLines(v: WaView): { said: string; notApproved: string[] } {
+export function waConfirmLines(v: WaView, o?: { manualInvoices?: boolean }): { said: string; notApproved: string[] } {
   const s = v.state;
-  if (!s?.counts) return { said: s?.blocked ? WA_TEMPLATE_WORDS.en.blocked[s.blocked] : "The panel has not asked yet whether the shop's WhatsApp templates are approved. Open the shop's page to ask.", notApproved: [] };
+  if (!s?.counts) {
+    if (o?.manualInvoices && !s?.blocked) return { said: "One-tap WhatsApp delivery mode: no WhatsApp Business API templates required.", notApproved: [] };
+    return { said: s?.blocked ? WA_TEMPLATE_WORDS.en.blocked[s.blocked] : "The panel has not asked yet whether the shop's WhatsApp templates are approved. Open the shop's page to ask.", notApproved: [] };
+  }
   const c = s.counts;
   return {
     said: `${s.provider ?? "The provider"} says, as of ${s.at}: ${c.approved} of ${s.total} approved, ${c.pending} waiting, ${c.rejected} rejected, ${c.stopped} paused or turned off, ${c["not-submitted"]} not sent yet. Go-live does not wait for them: until they are approved the shop answers customers within 24 hours of their message.`,

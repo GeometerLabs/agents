@@ -339,8 +339,13 @@ export function applyAccounts(draft: Draft, body: Body, template: Template, meta
     if (checked.clientEmail) clientEmail = checked.clientEmail;
   };
 
-  // Item 11h (decision 45): "start without WhatsApp": nothing about WhatsApp is asked; customers book and pay on the page, and the owner signs in with a passkey
-  if (template.accounts.includes("whatsapp") && body.waNone === "1") draft.whatsapp = { businessNumber: "", numberId: "", none: true };
+  // Item 11h (decision 45): "start without WhatsApp": nothing about WhatsApp is asked; customers book and pay on the page, and the owner signs in with a passkey.
+  // For an invoice follow-up shop, starting without WhatsApp automatically sets deliveryMode to "manual" (one-tap WhatsApp).
+  if (template.accounts.includes("whatsapp") && body.waNone === "1") {
+    draft.whatsapp = { businessNumber: "", numberId: "", none: true };
+    const inv = (draft as unknown as { fees?: { invoices?: { deliveryMode?: string } } }).fees?.invoices;
+    if (inv) inv.deliveryMode = "manual";
+  }
   else if (template.accounts.includes("whatsapp")) {
     if (draft.ownerNumber === "") problems.push(s.ownerNumberBad);
     const business = normalizePhone(text(body.waNumber, 30));

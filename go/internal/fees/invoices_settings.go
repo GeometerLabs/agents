@@ -47,6 +47,7 @@ type InvoicesSettings struct {
 	RequireBatchApproval   bool
 	AllowBillAttachment    bool
 	MaxInvoiceInr          int64
+	DeliveryMode           string // "" (auto: manual when WhatsApp is absent, else whatsapp), "manual" (one-tap wa.me), or "whatsapp"
 	Seed                   []InvoiceSeed
 }
 
@@ -64,7 +65,7 @@ func readInvoices(r *bookings.SettingsReader, in map[string]any, langs []string,
 	r.UnknownKeys(m, "/invoices", []string{
 		"companyName", "gstin", "defaultDueDays", "reminderScheduleDays",
 		"reminderHour", "maxRemindersPerInvoice", "requireBatchApproval",
-		"allowBillAttachment", "maxInvoiceInr", "seed",
+		"allowBillAttachment", "maxInvoiceInr", "deliveryMode", "seed",
 	}, "the invoices settings")
 
 	out := &InvoicesSettings{
@@ -221,6 +222,15 @@ func readInvoices(r *bookings.SettingsReader, in map[string]any, langs []string,
 		}
 	}
 
+	if dm, has := m["deliveryMode"]; has && dm != nil {
+		s, isS := dm.(string)
+		s = strings.ToLower(language.TrimJS(s))
+		if !isS || (s != "manual" && s != "whatsapp") {
+			r.Add(`Delivery mode ("invoices.deliveryMode") must be "manual" (one-tap WhatsApp send) or "whatsapp".`)
+		} else {
+			out.DeliveryMode = s
+		}
+	}
 	if hasKey(in, "batches") || hasKey(in, "students") {
 		r.Add(`An invoices desk ("invoices") has no batches or students: leave "batches" and "students" out.`)
 	}

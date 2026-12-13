@@ -17,6 +17,7 @@ import { ownerNumberDisplay } from "./setup.ts";
 import type { Draft } from "./setup.ts";
 import { classesWords } from "./words-classes.ts";
 import { creditWords } from "./words-credit.ts";
+import { invoicesWords } from "./words-invoices.ts";
 
 /** The helpers views.ts shares with the Fees pages. */
 export interface Helpers {
@@ -28,6 +29,7 @@ const feesOf = (d: Draft): FeesForm => (d as unknown as { fees: FeesForm }).fees
 
 /** Step 1: the centre, its batches and fees, and its students. */
 export function feesBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | string, next: Raw, h: Helpers): Raw {
+  if (feesOf(d).invoices) return invoicesBusinessBody(c, d, action, back, next, h);
   if (feesOf(d).credit) return creditBusinessBody(c, d, action, back, next, h);
   const b = c.w.setup.fees.business;
   const k = classesWords(c.w);
@@ -55,6 +57,7 @@ export function feesBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | s
 
 /** Step 2: the rules of the month, and what they mean in plain words. */
 export function feesRulesBody(c: Ctx, d: Draft, action: string, back: Raw | string, next: Raw, lines: string[], h: Helpers): Raw {
+  if (feesOf(d).invoices) return invoicesRulesBody(c, d, action, back, next, lines, h);
   if (feesOf(d).credit) return creditRulesBody(c, d, action, back, next, lines, h);
   const r = c.w.setup.fees.rules;
   const f = feesOf(d);
@@ -101,14 +104,58 @@ function creditRulesBody(c: Ctx, d: Draft, action: string, back: Raw | string, n
   ${back}${next}</form>`;
 }
 
+/** Invoice follow-up step 1 (variant "invoices"): company name, optional GSTIN, address, and optional seed open bills. */
+function invoicesBusinessBody(c: Ctx, d: Draft, action: string, back: Raw | string, next: Raw, h: Helpers): Raw {
+  const b = invoicesWords(c.w).business;
+  const f = feesOf(d);
+  const inv = f.invoices!;
+  return html`<form method="post" action="${action}">${h.csrf}
+  ${h.text(b.name, "name", d.form.name, { max: 80 })}
+  ${h.text(b.companyName, "companyName", inv.companyName, { max: 80, help: b.companyNameHelp })}
+  ${h.text(b.gstin, "gstin", inv.gstin, { max: 30, help: b.gstinHelp })}
+  ${h.text(b.address, "address", f.address, { max: 120 })}
+  <label class="field"><span>${b.seed}</span><textarea name="seed" rows="8" autocomplete="off" spellcheck="false" placeholder="Balaji Hardware, 98450 12345, INV-101, 18500, 2026-12-20">${inv.seed}</textarea><p class="help">${b.seedHelp}</p></label>
+  <p class="note">${b.numbersNote}</p>
+  ${back}${next}</form>`;
+}
+
+/** Invoice follow-up step 2: due days, schedule, hour, max reminders, max invoice amount, delivery mode, batch approval, part payments and refund limit. */
+function invoicesRulesBody(c: Ctx, d: Draft, action: string, back: Raw | string, next: Raw, lines: string[], h: Helpers): Raw {
+  const r = invoicesWords(c.w).rules;
+  const f = feesOf(d);
+  const inv = f.invoices!;
+  return html`<form method="post" action="${action}">${h.csrf}
+  ${h.text(r.dueDays, "dueDays", inv.dueDays, { mode: "numeric", max: 4 })}
+  ${h.text(r.scheduleDays, "scheduleDays", inv.scheduleDays, { max: 80, help: r.scheduleDaysHelp })}
+  <div class="row">${h.text(r.hour, "reminderHour", f.reminderHour, { mode: "numeric", max: 3 })}${h.text(r.maxReminders, "maxReminders", inv.maxReminders, { mode: "numeric", max: 3 })}</div>
+  ${h.text(r.maxInvoice, "maxInvoice", inv.maxInvoice, { mode: "numeric", max: 12, help: r.maxInvoiceHelp })}
+  <label class="field"><span>${r.deliveryMode}</span><select name="deliveryMode">
+    <option value="manual" ${inv.deliveryMode === "manual" ? raw("selected") : ""}>${r.deliveryManual}</option>
+    <option value="whatsapp" ${inv.deliveryMode === "whatsapp" ? raw("selected") : ""}>${r.deliveryWhatsapp}</option>
+    <option value="" ${inv.deliveryMode === "" ? raw("selected") : ""}>${r.deliveryAuto}</option>
+  </select><p class="help">${r.deliveryHelp}</p></label>
+  <div class="field"><div class="days"><label><input type="checkbox" name="requireBatchApproval" ${inv.requireBatchApproval ? raw("checked") : ""}> ${r.requireBatchApproval}</label></div><p class="help">${r.requireBatchApprovalHelp}</p></div>
+  <div class="field"><div class="days"><label><input type="checkbox" name="allowBillAttachment" ${inv.allowBillAttachment ? raw("checked") : ""}> ${r.allowBillAttachment}</label></div></div>
+  <div class="field"><div class="days"><label><input type="checkbox" name="partAllowed" ${f.partAllowed ? raw("checked") : ""}> ${r.partAllowed}</label></div></div>
+  ${h.text(r.partMin, "partMin", f.partMin, { mode: "numeric", max: 9 })}
+  ${h.text(r.refund, "refund", f.refund, { mode: "numeric", max: 9, help: r.refundHelp })}
+  <p class="note">${r.firstNote}</p>
+  ${lines.length > 0 ? html`<h2>${c.w.setup.depositStep.whatThisMeans}</h2><ul class="plain">${lines.map((t) => html`<li><span class="mark">✓</span><span>${t}</span></li>`)}</ul>` : ""}
+  ${back}${next}</form>`;
+}
+
 /** The centre on the shop page: each batch with its fee and its students, the languages and the owner. The rules are the certificate's own lines (fees.ts, feesLimitLines). */
 export function summaryFees(c: Ctx, s: Settings): TemplateSummary {
   const w = c.w.feesShop;
   const language = s.languages.includes(c.lang) ? c.lang : s.languages[0];
   return {
     heading: c.w.shop.summaryFees, rulesHeading: c.w.shop.summaryRules,
-    // a credit book: its one line (how many people at setup, what they owed); the owner's later entries are the shop's record, not settings
-    lines: s.creditBook ? [creditWords(c.w).summary(s.creditBook.people.length, formatInr(s.creditBook.people.reduce((n, p) => n + p.amountInr, 0)))] : s.batches.map((b) => `${batchName(b, language)} · ${formatInr(b.monthlyFeeInr)} · ${w.studentsIn(s.students.filter((x) => x.batchId === b.id).length)}`),
+    // a credit book or invoices desk: its one line (how many people/bills at setup, what they owed)
+    lines: s.invoices
+      ? [invoicesWords(c.w).summary(s.invoices.seed.length, formatInr(s.invoices.seed.reduce((n, x) => n + x.amountInr, 0)))]
+      : s.creditBook
+        ? [creditWords(c.w).summary(s.creditBook.people.length, formatInr(s.creditBook.people.reduce((n, p) => n + p.amountInr, 0)))]
+        : s.batches.map((b) => `${batchName(b, language)} · ${formatInr(b.monthlyFeeInr)} · ${w.studentsIn(s.students.filter((x) => x.batchId === b.id).length)}`),
     languages: s.languages.map((l) => languageOptions().find((o) => o.code === l)?.label.split(" · ")[0] ?? l).join(", "),
     owner: ownerNumberDisplay(s.owner.whatsapp),
   };
@@ -135,7 +182,7 @@ export function activityFees(c: Ctx, r: FeesReport): TemplateActivity {
  */
 export function messageCeiling(c: Ctx, s: Settings, included: number | null): TemplateMessages {
   const w = c.w.feesShop.messages;
-  const students = s.creditBook ? s.creditBook.people.length : s.students.length; // a credit book: each person in the book at setup
-  const mostReminders = s.reminders.maxPerMonth;
+  const students = s.invoices ? s.invoices.seed.length : s.creditBook ? s.creditBook.people.length : s.students.length;
+  const mostReminders = s.invoices ? s.invoices.maxRemindersPerInvoice : s.reminders.maxPerMonth;
   return { heading: w.heading, lines: [w.ceiling(students, mostReminders, students * (mostReminders + 1)), ...(included !== null ? [w.included(included)] : [])], note: w.note };
 }

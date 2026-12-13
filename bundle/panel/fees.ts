@@ -1,12 +1,22 @@
 // The phone setup for a Fees centre: what its two steps take from the form (the centre with its batches, fees and students; then the rules of the month), what they refuse
 // in the person's own language, and how they become the settings a builder would write. Languages, accounts and checks are the same steps as Bookings' (setup.ts). The form
 // is plain: a few rows for batches, one box with a student on each line, and the numbers. `validateSettings` of the Fees pathway is the last gate on everything.
-import { providerById } from "../../modules/payments/providers/index.ts";
+import { capabilitiesOf, providerById, payeeProblem, vpaProblem } from "../../modules/payments/providers/index.ts";
+import { formatInr } from "../../modules/language/format.ts";
 import type { Language } from "../../modules/language/languages.ts";
-import { batchName, validateSettings } from "../../templates/education/fees/src/settings.ts";
+import {
+  batchName,
+  INVOICE_DEFAULT_DUE_DAYS,
+  INVOICE_DEFAULT_MAX_INR,
+  INVOICE_DEFAULT_MAX_REMINDERS,
+  INVOICE_DEFAULT_REMINDER_HOUR,
+  INVOICE_DEFAULT_REMINDER_SCHEDULE,
+  INVOICE_MAX_SEED_COUNT,
+  validateSettings,
+} from "../../templates/education/fees/src/settings.ts";
 import type { Settings } from "../../templates/education/fees/src/settings.ts";
+import { parseJoined } from "../../templates/education/fees/src/joining.ts";
 import { limitLinesOf, limitsOf } from "../../templates/education/fees/report/certificate.ts";
-import { payeeProblem, vpaProblem } from "../../modules/payments/providers/index.ts";
 import { approversDraftOf, approversFromDraft, newPayment, normalizePhone, ownerNumberDisplay, ownerWhatsappForSettings, PREVIEW_PAYMENT, paymentBlock, paymentFromSettings, paymentModuleOf, whatsappDraftOf } from "./setup.ts";
 import type { Body, Built, Draft, StepResult } from "./setup.ts";
 import type { ShopMeta } from "./shops.ts";
@@ -16,6 +26,7 @@ import { KEEP, keepHidden, studentsWithoutSafeMatch } from "./keep.ts";
 import { dayNumber } from "../../templates/education/fees/src/classes/settings.ts";
 import { classesWords } from "./words-classes.ts";
 import { creditWords } from "./words-credit.ts";
+import { invoicesWords } from "./words-invoices.ts";
 import { CREDIT_DEFAULT_EVERY_DAYS, CREDIT_DEFAULT_MAX_INR, CREDIT_PEOPLE_MAX } from "../../templates/education/fees/src/credit/settings.ts";
 
 /** A phone form with room for this many batches and students. A centre with more is set up by a builder, who can write the file. */
@@ -52,6 +63,26 @@ export interface FeesForm {
    */
   /** `limit` (E4, owner 11 Dec 2026): the credit limit for each customer in whole rupees, "" for none; optional so drafts saved before it still load. */
   credit?: { people: string; every: string; most: string; limit?: string };
+  /**
+   * Outstanding invoice follow-up (W1.1, variant "invoices"; words-invoices.ts): present, the form is for B2B invoice follow-up
+   * (company name, optional GSTIN, seed open bills, reminder schedule, delivery mode, batch approval). Absent: Fees or credit book.
+   */
+  invoices?: InvoicesForm;
+}
+
+export interface InvoicesForm {
+  companyName: string;
+  gstin: string;
+  /** One bill per line: "Buyer, Phone, Invoice No, Amount, YYYY-MM-DD" (optional 6th value: billRef). */
+  seed: string;
+  dueDays: string;
+  scheduleDays: string;
+  maxReminders: string;
+  maxInvoice: string;
+  /** "" (auto), "manual" (one-tap WhatsApp), or "whatsapp" (WhatsApp Business API). */
+  deliveryMode: "" | "manual" | "whatsapp";
+  requireBatchApproval: boolean;
+  allowBillAttachment: boolean;
 }
 
 const text = (v: string | undefined, max = 120) => (v ?? "").trim().slice(0, max);
@@ -120,6 +151,21 @@ export function feesDraftFromShop(id: string, accountId: string, templateId: str
       keepIds: s.batches.slice(0, MAX_BATCHES).map((b) => b.id),
       // the credit book: its people as the box shows them (the number written as saved), and its two numbers
       ...(s.creditBook ? { credit: { people: s.creditBook.people.map((p) => `${p.name}, ${p.phone}, ${p.amountInr}${p.limitInr !== undefined ? `, ${p.limitInr}` : ""}`).join("\n"), every: String(s.creditBook.remindEveryDays), most: String(s.creditBook.maxPerPersonInr), limit: s.creditBook.limitInr !== undefined ? String(s.creditBook.limitInr) : "" } } : {}),
+      // invoice follow-up: its company details, seed open bills, schedule, delivery mode and switches
+      ...(s.invoices ? {
+        invoices: {
+          companyName: s.invoices.companyName === s.name ? "" : s.invoices.companyName,
+          gstin: s.invoices.gstin ?? "",
+          seed: s.invoices.seed.map((x) => `${x.buyerName}, ${x.buyerPhone}, ${x.invoiceNo}, ${x.amountInr}, ${x.dueDate}${x.billRef ? `, ${x.billRef}` : ""}`).join("\n"),
+          dueDays: String(s.invoices.defaultDueDays),
+          scheduleDays: s.invoices.reminderScheduleDays.join(", "),
+          maxReminders: String(s.invoices.maxRemindersPerInvoice),
+          maxInvoice: String(s.invoices.maxInvoiceInr),
+          deliveryMode: s.invoices.deliveryMode ?? "",
+          requireBatchApproval: s.invoices.requireBatchApproval,
+          allowBillAttachment: s.invoices.allowBillAttachment,
+        },
+      } : {}),
     },
   };
 }
@@ -240,8 +286,181 @@ export function newCreditForm(): NonNullable<FeesForm["credit"]> {
   return { people: "", every: String(CREDIT_DEFAULT_EVERY_DAYS), most: String(CREDIT_DEFAULT_MAX_INR), limit: "" };
 }
 
+/** A new invoice follow-up form: empty seed bills, with the template's defaults (the preset "invoices" makes a draft one). */
+export function newInvoicesForm(): InvoicesForm {
+  return {
+    companyName: "",
+    gstin: "",
+    seed: "",
+    dueDays: String(INVOICE_DEFAULT_DUE_DAYS),
+    scheduleDays: INVOICE_DEFAULT_REMINDER_SCHEDULE.join(", "),
+    maxReminders: String(INVOICE_DEFAULT_MAX_REMINDERS),
+    maxInvoice: String(INVOICE_DEFAULT_MAX_INR),
+    deliveryMode: "",
+    requireBatchApproval: true,
+    allowBillAttachment: false,
+  };
+}
+
+/**
+ * One bill line of the invoices seed box: "Buyer, Phone, Invoice No, Amount, YYYY-MM-DD" (optional 6th value: billRef).
+ */
+export function invoiceLine(line: string): { buyerName: string; buyerPhone: string; invoiceNo: string; amount: string; dueDate: string; billRef?: string } | undefined {
+  const parts = line.split(",").map((p) => p.trim());
+  if ((parts.length !== 5 && parts.length !== 6) || parts.slice(0, 5).some((p) => p === "")) return undefined;
+  const amount = parts[3].replace(/[₹\s]/gu, "");
+  return {
+    buyerName: parts[0],
+    buyerPhone: parts[1],
+    invoiceNo: parts[2],
+    amount,
+    dueDate: parts[4],
+    ...(parts.length === 6 && parts[5] !== "" ? { billRef: parts[5] } : {}),
+  };
+}
+const invoiceLines = (v: string): string[] => v.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l !== "");
+
+/** Invoices step 1: company name, optional GSTIN, address, and optional seed open bills. */
+function applyInvoicesBusiness(draft: Draft, body: Body, w: Words): StepResult {
+  const p = invoicesWords(w).problems;
+  const problems: string[] = [];
+  const name = text(body.name, 80);
+  const companyName = text(body.companyName, 80);
+  const gstin = text(body.gstin, 30);
+  const address = text(body.address, 120);
+  const seed = (body.seed ?? "").slice(0, 80_000);
+  if (name === "") problems.push(w.setup.problems.nameEmpty);
+  draft.form = { ...draft.form, name };
+  const fees = feesOf(draft);
+  const inv = fees.invoices!;
+  draft.fees = { ...fees, address, invoices: { ...inv, companyName, gstin, seed } };
+  const rows = invoiceLines(seed);
+  if (rows.length > INVOICE_MAX_SEED_COUNT) return { problems: [...problems, p.tooMany(INVOICE_MAX_SEED_COUNT)] };
+  const maxAmt = WHOLE.test(inv.maxInvoice) ? Number(inv.maxInvoice) : INVOICE_DEFAULT_MAX_INR;
+  const seenNo = new Set<string>();
+  rows.forEach((line, i) => {
+    const x = invoiceLine(line);
+    if (!x) { problems.push(p.lineBad(i + 1)); return; }
+    if (!normalizePhone(x.buyerPhone)) problems.push(p.number(i + 1));
+    if (!WHOLE.test(x.amount) || Number(x.amount) < 1 || Number(x.amount) > maxAmt) problems.push(p.amount(i + 1));
+    if (parseJoined(x.dueDate) === undefined) problems.push(p.dueDate(i + 1));
+    const key = x.invoiceNo.toLowerCase();
+    if (seenNo.has(key)) problems.push(p.twice(i + 1));
+    seenNo.add(key);
+  });
+  return { problems };
+}
+
+/** Invoices step 2: due days, schedule, reminder hour, max reminders, max invoice amount, delivery mode, batch approval, part payments and refund limit. */
+function applyInvoicesRules(draft: Draft, body: Body, w: Words): StepResult {
+  const p = invoicesWords(w).problems;
+  const problems: string[] = [];
+  const fees = feesOf(draft);
+  const whole = (v: string, min: number, max: number) => WHOLE.test(v) && Number(v) >= min && Number(v) <= max;
+  const rawDelivery = text(body.deliveryMode, 16).toLowerCase();
+  const deliveryOk = rawDelivery === "" || rawDelivery === "manual" || rawDelivery === "whatsapp";
+  const deliveryMode: InvoicesForm["deliveryMode"] = rawDelivery === "manual" || rawDelivery === "whatsapp" ? rawDelivery : "";
+  const dueDays = text(body.dueDays, 4);
+  const scheduleDays = text(body.scheduleDays, 80);
+  const reminderHour = text(body.reminderHour, 3);
+  const maxReminders = text(body.maxReminders, 3);
+  const maxInvoice = text(body.maxInvoice, 12).replace(/[₹\s,]/gu, "");
+  const requireBatchApproval = body.requireBatchApproval === "on";
+  const allowBillAttachment = body.allowBillAttachment === "on";
+
+  const next: FeesForm = {
+    ...fees,
+    reminderHour,
+    reminderMost: maxReminders,
+    partAllowed: body.partAllowed === "on",
+    partMin: text(body.partMin, 9),
+    refund: text(body.refund, 9),
+    invoices: {
+      ...fees.invoices!,
+      dueDays,
+      scheduleDays,
+      maxReminders,
+      maxInvoice,
+      deliveryMode,
+      requireBatchApproval,
+      allowBillAttachment,
+    },
+  };
+  if (!whole(dueDays, 0, 180)) problems.push(p.dueDaysBad);
+  const days = scheduleDays.split(",").map((d) => d.trim()).filter((d) => d !== "");
+  if (days.length === 0 || days.length > 12 || !days.every((d) => SIGNED.test(d) && Number(d) >= -30 && Number(d) <= 120) || new Set(days.map(Number)).size !== days.length) {
+    problems.push(p.scheduleBad);
+  }
+  if (!whole(reminderHour, 6, 21)) problems.push(p.hourBad);
+  if (!whole(maxReminders, 1, 12)) problems.push(p.maxRemindersBad);
+  if (!whole(maxInvoice, 1, 10_000_000)) problems.push(p.maxInvoiceBad);
+  if (!deliveryOk) problems.push(p.deliveryBad);
+  if (next.partAllowed && !whole(next.partMin, 1, 1_000_000)) problems.push(p.partBad);
+  if (!whole(next.refund, 0, 1_000_000)) problems.push(p.refundBad);
+  draft.fees = next;
+  return { problems };
+}
+
+/** Invoice follow-up settings from its form: an `invoices` block, and none of batches, students, due day, late fee or waiver. */
+function buildInvoicesSettings(draft: Draft, example: Settings, saved?: unknown): Built {
+  const fees = feesOf(draft);
+  const inv = fees.invoices!;
+  const languages: Language[] = [draft.primaryLanguage as Language, ...(draft.otherLanguages as Language[])];
+  const whole = (v: string) => (WHOLE.test(v) ? Number(v) : Number.NaN);
+  const seed = invoiceLines(inv.seed).map((line) => {
+    const x = invoiceLine(line);
+    return {
+      invoiceNo: x?.invoiceNo ?? "",
+      buyerName: x?.buyerName ?? line,
+      buyerPhone: normalizePhone(x?.buyerPhone ?? "") ?? x?.buyerPhone ?? "",
+      amountInr: whole(x?.amount ?? ""),
+      dueDate: x?.dueDate ?? "",
+      ...(x?.billRef ? { billRef: x.billRef } : {}),
+    };
+  });
+  const scheduleDays = inv.scheduleDays.split(",").map((d) => d.trim()).filter((d) => d !== "").map((d) => (SIGNED.test(d) ? Number(d) : Number.NaN));
+  // Starting without WhatsApp ("Start without WhatsApp") automatically uses one-tap manual WhatsApp delivery.
+  const deliveryMode: "manual" | "whatsapp" | undefined =
+    draft.whatsapp?.none
+      ? "manual"
+      : inv.deliveryMode === "manual" || inv.deliveryMode === "whatsapp"
+        ? inv.deliveryMode
+        : undefined;
+  const upi = !providerById(paymentModuleOf(draft))?.gateway;
+  const payment = upi && (vpaProblem(draft.payment?.upiId) !== null || payeeProblem(draft.payment?.payee) !== null) ? PREVIEW_PAYMENT : paymentBlock(draft);
+  const raw = {
+    name: draft.form.name,
+    ...(fees.address !== "" ? { address: fees.address } : {}),
+    timezone: (saved as { timezone?: string } | undefined)?.timezone ?? example.timezone,
+    languages,
+    invoices: {
+      companyName: inv.companyName !== "" ? inv.companyName : draft.form.name,
+      ...(inv.gstin !== "" ? { gstin: inv.gstin } : {}),
+      defaultDueDays: whole(inv.dueDays),
+      reminderScheduleDays: scheduleDays,
+      reminderHour: whole(fees.reminderHour || String(INVOICE_DEFAULT_REMINDER_HOUR)),
+      maxRemindersPerInvoice: whole(inv.maxReminders),
+      requireBatchApproval: inv.requireBatchApproval,
+      allowBillAttachment: inv.allowBillAttachment,
+      maxInvoiceInr: whole(inv.maxInvoice),
+      ...(deliveryMode ? { deliveryMode } : {}),
+      seed,
+    },
+    reminders: { hour: whole(fees.reminderHour || String(INVOICE_DEFAULT_REMINDER_HOUR)), maxPerMonth: whole(inv.maxReminders) },
+    partPayments: { allowed: fees.partAllowed, minInr: fees.partAllowed ? whole(fees.partMin) : 100 },
+    refund: { limitInr: whole(fees.refund) },
+    payment,
+    owner: { whatsapp: ownerWhatsappForSettings(draft), language: draft.ownerLanguage },
+    ...approversFromDraft(draft),
+  };
+  const written = saved === undefined ? raw : keepHidden(raw, saved, KEEP.fees);
+  const checked = validateSettings(written);
+  return checked.ok ? ({ ok: true, settings: checked.settings as never, raw: written } as Built) : { ok: false, errors: checked.errors };
+}
+
 // Fees step 1: the centre, its batches, fees and students into the draft, with problems in the person's language.
 export function applyFeesBusiness(draft: Draft, body: Body, w: Words): StepResult {
+  if (feesOf(draft).invoices) return applyInvoicesBusiness(draft, body, w);
   if (feesOf(draft).credit) return applyCreditBusiness(draft, body, w);
   const s = w.setup.problems;
   const f = w.setup.fees.problems;
@@ -306,6 +525,7 @@ function classProblems(timetable: string, known: Set<string>, w: Words): string[
 
 // Fees step 2: the rules of the month (due dates, reminders, limits) into the draft; validateSettings of the Fees pathway still has the last word.
 export function applyFeesRules(draft: Draft, body: Body, w: Words): StepResult {
+  if (feesOf(draft).invoices) return applyInvoicesRules(draft, body, w);
   if (feesOf(draft).credit) return applyCreditRules(draft, body, w);
   const f = w.setup.fees.problems;
   const problems: string[] = [];
@@ -341,6 +561,7 @@ export function applyFeesRules(draft: Draft, body: Body, w: Words): StepResult {
  * back from it by keepHidden before the check (keep.ts). Left out (a new centre, a preview): built from the form alone.
  */
 export function buildFeesSettings(draft: Draft, example: Settings, saved?: unknown): Built {
+  if (feesOf(draft).invoices) return buildInvoicesSettings(draft, example, saved);
   if (feesOf(draft).credit) return buildCreditSettings(draft, example, saved);
   const fees = feesOf(draft);
   const languages: Language[] = [draft.primaryLanguage as Language, ...(draft.otherLanguages as Language[])];
@@ -393,7 +614,29 @@ export function feesLimitLines(draft: Draft, example: Settings, language: Langua
   // The owner's number comes in a later step than the rules, and the lines do not show it: until it is given, the example's stands in so the lines can be shown with the rules.
   const asked = draft.ownerNumber === "" ? { ...draft, ownerNumber: example.owner.whatsapp } : draft;
   const settings = saved ?? (() => { const built = buildFeesSettings(asked, example); return built.ok ? (built.settings as unknown as Settings) : undefined; })();
-  return settings ? limitLinesOf(limitsOf(settings), language) : [];
+  if (!settings) return [];
+  if (settings.invoices) {
+    const inv = settings.invoices;
+    const days = inv.reminderScheduleDays.map((d) => (d > 0 ? `+${d}` : String(d))).join(", ");
+    const paid = capabilitiesOf(settings.payment).confirmsAutomatically
+      ? "Payments are confirmed by the payment gateway."
+      : "Payments (UPI, NEFT, or cash) are confirmed only when the owner marks them received.";
+    const mode = inv.deliveryMode === "manual"
+      ? "Reminders use one-tap WhatsApp from the owner's phone (no WhatsApp API required)."
+      : inv.deliveryMode === "whatsapp"
+        ? "Reminders send through the shop's WhatsApp Business API."
+        : "Reminders send automatically when WhatsApp is connected, or via one-tap WhatsApp otherwise.";
+    return [
+      paid,
+      mode,
+      inv.requireBatchApproval ? "Each daily follow-up batch waits for owner approval before sending." : "Daily follow-up batches send on schedule without manual approval.",
+      `Reminder schedule: days ${days} relative to due date at ${inv.reminderHour}:00, up to ${inv.maxRemindersPerInvoice} reminders per bill.`,
+      `Max invoice amount: ${formatInr(inv.maxInvoiceInr)}.`,
+      `Refunds up to ${formatInr(settings.refund.limitInr)} without asking; above that, the owner approves.`,
+      `Open bills at setup: ${inv.seed.length}.`,
+    ];
+  }
+  return limitLinesOf(limitsOf(settings), language);
 }
 
 /** runtime.json for a Fees centre: who things are. It has messaging and no calendar (the runtime refuses a calendar it does not use), and payments only for a centre that chose a gateway (B71). */

@@ -274,20 +274,20 @@ If the shop wants the whole price taken online, set the advance to the full amou
 
 ## 6. Price
 
-Three payments, three different people. Keep them apart. The amounts are from Geometer's price list of 21 November 2026.
+Three payments, three different people. Keep them apart. The amounts are from Geometer's price list of 13 December 2026.
 
 | Who pays | Who gets it | What for | Amount |
 | --- | --- | --- | --- |
-| You | Geometer | Each live shop, each month | ₹299 |
-| The shop | You | Looking after it each month (a starting point; you decide) | ₹999 to ₹1,499 |
-| The shop | You | Setup, once. You keep all of it. | ₹1,999 to ₹2,999 |
+| You | Geometer | Each live shop, each month | ₹399 |
+| The shop | You | Looking after it each month (a starting point; you decide) | ₹1,200 to ₹2,000 |
+| The shop | You | Setup, once. You keep all of it. | ₹2,000 to ₹3,500 |
 | The shop, from its own Gupshup wallet | Gupshup and WhatsApp, at cost | Message fees (an estimate, not a price) | about ₹295 per shop per month |
 
 The monthly amount is the price of your care: the first-month check-in, the tuning, the fixes and the report. Setup is paid once; looking after it is what the shop keeps paying for.
 
-1. **Geometer's fee: ₹299 per live shop per month, before GST.** Orders takes an advance, so it is on the Business plan, with 3,000 messages a month included. Extra messages are ₹49 for each 1,000, paid from your prepaid balance, and never charged without your yes. The payment fee when you top up the balance is passed on at cost. WhatsApp's own message fees are the shop's, not yours: see the WhatsApp point below. A builder who runs it on their own server, with their own AI key and WhatsApp account, pays ₹199 a month for each live client business instead. The first 100 builders and Operators with a shop live get the Innovator badge: a badge, not a discount. A shop counts for a month when it was live on 15 or more days. You pay nothing to join: no joining fee, no kit, no paid training. The fee starts when a shop goes live.
+1. **Geometer's fee: ₹399 per live shop per month, before GST.** Orders takes an advance, so it is on the Business plan, with 3,000 messages a month included. Extra messages are ₹49 for each 1,000, paid from your prepaid balance, and never charged without your yes. The payment fee when you top up the balance is passed on at cost. WhatsApp's own message fees are the shop's, not yours: see the WhatsApp point below. A builder who runs it on their own server, with their own AI key and WhatsApp account, pays ₹299 a month for each live client business instead. The first 100 builders and Operators with a shop live get the Innovator badge: a badge, not a discount. A shop counts for a month when it was live on 15 or more days. You pay nothing to join: no joining fee, no kit, no paid training. The fee starts when a shop goes live.
 2. **Pilot: Geometer's plan fee is free for every pilot shop until 31 March 2027.** If you join before 31 January 2027, Geometer does not charge its plan fee for your pilot shops until 31 March 2027, for up to 3 shops per Operator and 50 shops in all. After 31 March 2027, the list price above applies. This does not change your price to the shop: you still set it, and you keep it. The pilot has a limit of 50 free shops, so if you are unsure whether a shop still counts, write to hello@geometer.dev before you promise it. (Decided 14 November 2026: all free until 31 March 2027; this is not in the price list yet.)
-3. **The shop's price: a starting point; you decide.** The table gives the range. The setup is ₹1,999 to ₹2,999, and you keep all of it. What you keep each month is your service price minus Geometer's plan (and nothing at all of the plan while the pilot is free, until 31 March 2027).
+3. **The shop's price: a starting point; you decide.** The table gives the range. The setup is ₹2,000 to ₹3,500, and you keep all of it. What you keep each month is your service price minus Geometer's plan (and nothing at all of the plan while the pilot is free, until 31 March 2027).
 4. **Write the price down** in the shop terms (section 8). The terms say: no surprise charges, the shop can cancel with one message, no automatic debit unless the owner clearly agreed.
 5. **WhatsApp is the shop's own cost.** In the pilot the shop has its own Gupshup account, and its own Gupshup wallet pays Meta's charges and Gupshup's fee, at cost. That money never passes through you or Geometer, so you add nothing to your bill. Tell the owner the estimate in the table, and that the wallet needs topping up in Gupshup's dashboard: when it is empty, messages stop. A shop that sends more messages pays more, and your service price stays yours.
 6. **Nothing else to pay.** You pay for nothing else to use Orders. A shop that chooses Razorpay opens and pays for its own Razorpay account: see the Razorpay item in section 8.

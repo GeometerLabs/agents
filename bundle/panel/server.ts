@@ -9,7 +9,7 @@
 // Ways in: an invitation then a passphrase (both modes); a reset link for a forgotten passphrase (both modes, made on the command line); and, on Geometer's
 // Operator server only, a local Operator's geometer.dev sign-in (fleet-signin.ts, plan decision 53). A shop OWNER never signs in here: owners use their own view's
 // setup QR and passkey.
-import { addPart, addable, exampleBlock, openCasesOf, partBlockFromForm, partsOf, removePart } from "./parts.ts";
+import { addPart, addable, exampleBlock, openCasesOf, partBlockFromForm, partsOf, partVariantsOf, removePart } from "./parts.ts";
 import { applyQuickImportToDraft } from "./quick-import.ts";
 import { buildOperatorClaimPayload, writeOperatorClaim } from "./operator-claim.ts";
 import { partsLinkWord, partsPage } from "./views-parts.ts";
@@ -50,7 +50,7 @@ import { createEntries, entriesFromForm, sumMargins } from "./health.ts";
 import { createHealthData } from "./health-data.ts";
 import { createVotes } from "./votes.ts";
 import { healthPage, shopHealthPage, votePage } from "./views-health.ts";
-import { createGoLive } from "./golive.ts";
+import { createGoLive, isManualInvoices } from "./golive.ts";
 import type { Unmet } from "./golive.ts";
 import { inboxAll, inboxFor, optionsFor } from "./inbox.ts";
 import { createHandover } from "./handover.ts";
@@ -834,7 +834,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
       return { part, block: o.block?.part === part ? o.block.text : JSON.stringify(block, null, 2), ...(o.values?.part === part ? { values: o.values.form } : {}) };
     });
     const carried = typeof raw.carried === "string" ? raw.carried : undefined;
-    page(r, o.problems ? 400 : 200, partsPage(r.ctx(), { id, name: shops.settings(id)?.name ?? id, parts: partsOf(raw, lock), ...(carried ? { carried } : {}), addable: examples, ...(limit !== undefined ? { limit } : {}), ...(o.saved ? { saved: true } : {}), ...(o.problems ? { problems: o.problems } : {}) }));
+    page(r, o.problems ? 400 : 200, partsPage(r.ctx(), { id, name: shops.settings(id)?.name ?? id, parts: partsOf(raw, lock), variants: partVariantsOf(raw, lock), ...(carried ? { carried } : {}), addable: examples, ...(limit !== undefined ? { limit } : {}), ...(o.saved ? { saved: true } : {}), ...(o.problems ? { problems: o.problems } : {}) }));
   };
   on("GET", /^\/shops\/([a-z0-9-]{1,40})\/parts$/u, "user", async (r) => {
     const ref = shops.find(r.account!, r.params[0]);
@@ -1417,7 +1417,7 @@ export function panelHandler(config: PanelConfig, deps: PanelDeps = {}): PanelHa
   };
   const goLivePieces = (shop: string) => {
     const checks = goLive.stored(shop);
-    return { ...(checks ? { hand: { held: checks.hand.held, total: checks.hand.total, failedTitles: checks.hand.failedTitles, notTested: checks.hand.notTested } } : {}), connections: checks?.connections ?? null, templates: waConfirmLines(waTemplates.view(shop)) };
+    return { ...(checks ? { hand: { held: checks.hand.held, total: checks.hand.total, failedTitles: checks.hand.failedTitles, notTested: checks.hand.notTested } } : {}), connections: checks?.connections ?? null, templates: waConfirmLines(waTemplates.view(shop), { manualInvoices: isManualInvoices(shops.settings(shop)) }) };
   };
   on("GET", /^\/confirm\/([A-Za-z0-9_-]{16,80})$/u, "user", async (r) => {
     const f = confirmFor(r);
