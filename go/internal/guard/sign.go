@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"regexp"
 )
 
 // HMACHex is the hex HMAC-SHA256 of a raw body: how Meta and most payment providers sign a webhook.
@@ -18,14 +17,12 @@ func HMACHex(rawBody []byte, secret string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-var hexOnly = regexp.MustCompile(`^[0-9a-fA-F]+$`)
-
 // SameHex compares two hex strings in constant time. A missing, short, long or non-hex value is simply false (`given` is nil when the header was absent).
 func SameHex(expected string, given *string) bool {
-	if given == nil || len(*given) != len(expected) || !hexOnly.MatchString(*given) {
+	if given == nil || len(*given) != len(expected) {
 		return false
 	}
-	a, _ := hex.DecodeString(expected)
-	b, err := hex.DecodeString(*given)
-	return err == nil && subtle.ConstantTimeCompare(a, b) == 1
+	a, errA := hex.DecodeString(expected)
+	b, errB := hex.DecodeString(*given)
+	return errA == nil && errB == nil && subtle.ConstantTimeCompare(a, b) == 1
 }

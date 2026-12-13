@@ -260,3 +260,19 @@ func TestInspect(t *testing.T) {
 		t.Fatalf("unexpected inspect response: %+v", res)
 	}
 }
+
+func TestValidationBounds(t *testing.T) {
+	// Reject batch count above maxBatchCount.
+	code, _, errOut := execProbe(t, []string{"http-batch"}, `{"count":1001,"url":"http://127.0.0.1:1/"}`)
+	if code != 2 || !strings.Contains(errOut, "invalid count") {
+		t.Fatalf("expected exit 2 for count > maxBatchCount, got code=%d err=%q", code, errOut)
+	}
+	// Reject out-of-range raw TCP port.
+	for _, port := range []int{0, -1, 65536} {
+		reqJSON, _ := json.Marshal(rawReq{Host: "127.0.0.1", Port: port, Request: "GET / HTTP/1.1\r\n\r\n"})
+		code, _, errOut := execProbe(t, []string{"raw"}, string(reqJSON))
+		if code != 2 || !strings.Contains(errOut, "invalid port") {
+			t.Fatalf("port=%d: expected exit 2 invalid port, got code=%d err=%q", port, code, errOut)
+		}
+	}
+}

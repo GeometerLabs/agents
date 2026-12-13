@@ -238,6 +238,7 @@ func (d *Desk) DecideApproval(ctx context.Context, approvalID, reviewerID, decis
 	nowMs := d.NowMs()
 	var updated ApprovalRecord
 	var rejectedSelf bool
+	var approvalExpired bool
 	var rejectedTicket, rejectedOrder string
 
 	err := d.Ledger.inTx(func(x sqlExec) error {
@@ -259,8 +260,11 @@ func (d *Desk) DecideApproval(ctx context.Context, approvalID, reviewerID, decis
 			return fmt.Errorf("%w (current=%s)", ErrApprovalNotPending, rec.Decision)
 		}
 		if nowMs > rec.ExpiresAtMs {
-			_, _ = x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalExpired, approvalID)
-			return ErrApprovalExpired
+			if _, err := x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalExpired, approvalID); err != nil {
+				return err
+			}
+			approvalExpired = true
+			return nil
 		}
 		if strings.EqualFold(strings.TrimSpace(rec.RequestedBy), reviewerID) {
 			rejectedSelf = true
@@ -296,6 +300,9 @@ func (d *Desk) DecideApproval(ctx context.Context, approvalID, reviewerID, decis
 	}
 	if err != nil {
 		return ApprovalRecord{}, err
+	}
+	if approvalExpired {
+		return ApprovalRecord{}, ErrApprovalExpired
 	}
 	return updated, nil
 }
@@ -335,10 +342,9 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 	if err != nil {
 		return ExecuteResult{}, err
 	}
-	nowMs := normTicket.ReviewedAtMs
-	if nowMs <= 0 {
-		nowMs = d.NowMs()
-	}
+	// Authoritative desk clock for approval TTL expiry and ledger timestamps;
+	// untrusted caller ReviewedAtMs is used only inside evaluateInternal for policy semantics.
+	deskNowMs := d.NowMs()
 
 	// Hard pilot-mode gate outside any upstream call.
 	if !d.Config.LiveMoneyMovement {
@@ -346,7 +352,7 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 			"action":       normTicket.Action,
 			"amount_minor": normTicket.RequestedMinor,
 			"currency":     normTicket.Currency,
-		}, nowMs)
+		}, deskNowMs)
 		return ExecuteResult{}, ErrPilotModeBlocked
 	}
 	if d.Executor == nil {
@@ -368,6 +374,7 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 	var replayed *ActionRecord
 	var reserved ActionRecord
 	var auditRejection func()
+	var approvalExpired bool
 
 	// Step 1: Atomic SQLite BEGIN IMMEDIATE reservation transaction.
 	// Serializes concurrent workers so at most ONE worker can reserve a ticket/idempotency key.
@@ -393,7 +400,7 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 					auditRejection = func() {
 						_ = d.Ledger.AppendAudit(normTicket.TicketID, normTicket.OrderID, "retry_held_pending_reconciliation", normTicket.RequestedBy, map[string]any{
 							"idempotency_key": idemKey,
-						}, nowMs)
+						}, deskNowMs)
 					}
 					return fmt.Errorf("%w: %s", ErrPendingReconciliation, idemKey)
 				}
@@ -467,9 +474,12 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 			if apr.Decision != ApprovalApproved {
 				return fmt.Errorf("%w (status=%s)", ErrApprovalNotApproved, apr.Decision)
 			}
-			if nowMs > apr.ExpiresAtMs {
-				_, _ = x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalExpired, approvalID)
-				return ErrApprovalExpired
+			if deskNowMs > apr.ExpiresAtMs {
+				if _, err := x.Exec(`UPDATE approvals SET decision = ? WHERE approval_id = ?`, ApprovalExpired, approvalID); err != nil {
+					return err
+				}
+				approvalExpired = true
+				return nil
 			}
 			if strings.EqualFold(strings.TrimSpace(apr.ReviewerID), strings.TrimSpace(apr.RequestedBy)) ||
 				strings.EqualFold(strings.TrimSpace(apr.ReviewerID), strings.TrimSpace(normTicket.RequestedBy)) {
@@ -483,7 +493,7 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 						"attempted_payload_hash": payloadHash,
 						"approved_amount_minor":  apr.AmountMinor,
 						"attempted_amount_minor": normTicket.RequestedMinor,
-					}, nowMs)
+					}, deskNowMs)
 				}
 				return fmt.Errorf("%w (approved=%s, got=%s)", ErrApprovalPayloadMismatch, apr.PayloadHash, payloadHash)
 			}
@@ -513,8 +523,8 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 			Status:         ActionStatusPendingReconciliation,
 			RequestedBy:    normTicket.RequestedBy,
 			ApprovalID:     approvalID,
-			CreatedAtMs:    nowMs,
-			UpdatedAtMs:    nowMs,
+			CreatedAtMs:    deskNowMs,
+			UpdatedAtMs:    deskNowMs,
 		}
 		_, err = x.Exec(`
 			INSERT INTO actions (
@@ -544,7 +554,7 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 			"payload_hash":    payloadHash,
 			"amount_minor":    reserved.AmountMinor,
 			"approval_id":     approvalID,
-		}, nowMs)
+		}, deskNowMs)
 	})
 	if auditRejection != nil {
 		auditRejection()
@@ -555,6 +565,13 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 			PayloadHash:    payloadHash,
 			Evaluation:     ev,
 		}, err
+	}
+	if approvalExpired {
+		return ExecuteResult{
+			IdempotencyKey: idemKey,
+			PayloadHash:    payloadHash,
+			Evaluation:     ev,
+		}, ErrApprovalExpired
 	}
 	if replayed != nil {
 		return ExecuteResult{
@@ -584,6 +601,28 @@ func (d *Desk) Execute(ctx context.Context, req ExecuteRequest) (ExecuteResult, 
 	doneMs := d.NowMs()
 
 	if execErr != nil {
+		// Upstream Guard held the payout for reviewer approval (HTTP 202): money has NOT moved.
+		if errors.Is(execErr, ErrApprovalRequired) {
+			_ = d.Ledger.inTx(func(x sqlExec) error {
+				_, _ = x.Exec(`UPDATE actions SET status = ?, error_message = ?, updated_at_ms = ? WHERE idempotency_key = ?`,
+					ActionStatusFailedConfirmed, execErr.Error(), doneMs, idemKey)
+				return appendAuditTx(x, reserved.TicketID, reserved.OrderID, "payout_held_by_guard", reserved.RequestedBy, map[string]any{
+					"idempotency_key": idemKey,
+					"error":           execErr.Error(),
+				}, doneMs)
+			})
+			reserved.Status = ActionStatusFailedConfirmed
+			reserved.ErrorMessage = execErr.Error()
+			reserved.UpdatedAtMs = doneMs
+			return ExecuteResult{
+				Status:         ActionStatusFailedConfirmed,
+				IdempotencyKey: idemKey,
+				PayloadHash:    payloadHash,
+				Action:         reserved,
+				Evaluation:     ev,
+			}, execErr
+		}
+
 		// Lost acknowledgement or deadline/network uncertainty: KEEP status = pending_reconciliation.
 		if errors.Is(execErr, ErrLostAcknowledgement) || errors.Is(execErr, context.DeadlineExceeded) || !errors.Is(execErr, ErrUpstreamRejected) {
 			_ = d.Ledger.inTx(func(x sqlExec) error {

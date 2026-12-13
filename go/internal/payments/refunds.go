@@ -118,7 +118,14 @@ func (u *UntoldRefund) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	// whole paise from the decimal text, never through a float
-	text := string(j.AmountInr)
+	text := strings.TrimSpace(string(j.AmountInr))
+	neg := false
+	if strings.HasPrefix(text, "-") {
+		neg = true
+		text = text[1:]
+	} else if strings.HasPrefix(text, "+") {
+		text = text[1:]
+	}
 	whole, frac, _ := strings.Cut(text, ".")
 	w, err := strconv.ParseInt(whole, 10, 64)
 	if err != nil {
@@ -131,7 +138,14 @@ func (u *UntoldRefund) UnmarshalJSON(b []byte) error {
 			return err
 		}
 	}
-	*u = UntoldRefund{j.PaymentID, j.RefundID, w*100 + f, j.SinceMs, j.Tries, j.LastAtMs, j.Last, j.RetryAtMs}
+	if w < 0 || f < 0 {
+		return strconv.ErrSyntax
+	}
+	paise := w*100 + f
+	if neg {
+		paise = -paise
+	}
+	*u = UntoldRefund{j.PaymentID, j.RefundID, paise, j.SinceMs, j.Tries, j.LastAtMs, j.Last, j.RetryAtMs}
 	return nil
 }
 

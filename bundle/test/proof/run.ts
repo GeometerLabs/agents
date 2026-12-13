@@ -56,16 +56,42 @@ const MONOREPO = process.env.GEOMETER_MONOREPO ?? fileURLToPath(new URL("../../.
 const SCRATCH = process.env.PROOF_DIR ?? mkdtempSync(join(tmpdir(), "geometer-proof-"));
 const GUARD_IMAGE = process.env.GUARD_IMAGE ?? "geo-guard:local-b14";
 const args = process.argv.slice(2);
-const SIZES = (args.includes("--shops") ? args[args.indexOf("--shops") + 1] : "1,5,10").split(",").map(Number);
+function flagValue(name: string): string | undefined {
+  const idx = args.indexOf(name);
+  if (idx < 0) return undefined;
+  const val = args[idx + 1];
+  if (val === undefined || val.startsWith("--")) throw new Error(`flag ${name} requires a value`);
+  return val;
+}
+const SIZES = (flagValue("--shops") ?? "1,5,10").split(",").map((s) => {
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`invalid --shops entry: ${s}`);
+  return n;
+});
 const KEEP = args.includes("--keep");
 /** `--only kill,licence`: run those phases (and the deploy of one shop they need); the default is every phase. */
-const ONLY = args.includes("--only") ? new Set(args[args.indexOf("--only") + 1].split(",")) : undefined;
+const ONLY = (() => {
+  const v = flagValue("--only");
+  return v !== undefined ? new Set(v.split(",").filter(Boolean)) : undefined;
+})();
 const runs = (phase: string) => !ONLY || ONLY.has(phase);
 /** The reference_id prefix of the payment links the kill phase makes by calling a Guard directly (no runtime, no booking): the outage phase's per-booking check leaves them out. */
 const RAW_LOAD_REF = "load-";
-const LOAD_SECONDS = args.includes("--load-seconds") ? Number(args[args.indexOf("--load-seconds") + 1]) : 120;
+const LOAD_SECONDS = (() => {
+  const v = flagValue("--load-seconds");
+  if (v === undefined) return 120;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`invalid --load-seconds value: ${v}`);
+  return n;
+})();
 /** `--heartbeat 10`: the heartbeat every 10 s. Left out, the real default: the disk-write and CPU figures are then what a real shop would see. */
-const HEARTBEAT = args.includes("--heartbeat") ? Number(args[args.indexOf("--heartbeat") + 1]) : undefined;
+const HEARTBEAT = (() => {
+  const v = flagValue("--heartbeat");
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`invalid --heartbeat value: ${v}`);
+  return n;
+})();
 const SERVER = join(SCRATCH, "server");
 /** What the stand-in WhatsApp answers for any phone number id (modules/standins/whatsapp.ts). */
 const STANDIN_BUSINESS_NUMBER = "+15550000000";
@@ -84,7 +110,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function sh(command: string, a: string[], o: { input?: string; timeout?: number } = {}) {
   const r = spawnSync(command, a, { encoding: "utf8", input: o.input, timeout: o.timeout ?? 300_000, maxBuffer: 64 * 1024 * 1024 });
-  return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr || r.error?.message || "" };
 }
 const dk = (a: string[], o?: { input?: string; timeout?: number }) => sh("docker", a, o);
 const composeFile = join(SERVER, "generated", "compose.yaml");
@@ -181,10 +207,10 @@ function writeTestCompose(): void {
 const cappedRunner: Runner = { run(command, a, o) { if (command === "docker" && a[0] === "compose" && a.includes("up")) writeTestCompose(); return realRunner.run(command, a, o); } };
 
 /** A privileged one-off in the Docker VM's own cgroup namespace (the only way to set a parent cgroup's limits on Docker Desktop). */
-const inVm = (script: string) => dk(["run", "--rm", "--privileged", "--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup", "alpine:3.22", "sh", "-c", script], { timeout: 60_000 });
+const inVm = (script: string, ...a: string[]) => dk(["run", "--rm", "--privileged", "--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup", "alpine:3.22", "sh", "-c", script, "--", ...a], { timeout: 60_000 });
 let capDir = "";
 function setCap(): boolean {
-  const r = inVm(`d=$(find /sys/fs/cgroup -maxdepth 4 -type d -name ${CAP_CGROUP} | head -1); [ -n "$d" ] || exit 3; echo ${CAP.cpus * 100000} 100000 > $d/cpu.max && echo ${CAP.memoryBytes} > $d/memory.max && echo $d && cat $d/cpu.max $d/memory.max`);
+  const r = inVm('d=$(find /sys/fs/cgroup -maxdepth 4 -type d -name "$1" | head -1); [ -n "$d" ] || exit 3; echo "$2" 100000 > "$d/cpu.max" && echo "$3" > "$d/memory.max" && echo "$d" && cat "$d/cpu.max" "$d/memory.max"', CAP_CGROUP, String(CAP.cpus * 100000), String(CAP.memoryBytes));
   capDir = r.out.trim().split("\n")[0] ?? "";
   results.cap = { dir: capDir, set: r.code === 0, cpuMax: r.out.trim().split("\n")[1], memoryMax: r.out.trim().split("\n")[2], note: "every bundle container is in this one cgroup; the Docker daemon, the VM's kernel and the test's stand-ins, MinIO and probes are not" };
   return r.code === 0;
@@ -192,7 +218,7 @@ function setCap(): boolean {
 interface CapReading { atMs: number; cpuUsec: number; memoryBytes: number; peakBytes: number; readBytes: number; writeBytes: number; oomKills: number; throttledUsec: number }
 function readCap(): CapReading | undefined {
   if (!capDir) return undefined;
-  const r = inVm(`cd ${capDir} && grep -E '^(usage_usec|throttled_usec) ' cpu.stat && echo mem $(cat memory.current) && echo peak $(cat memory.peak 2>/dev/null || echo 0) && echo oom $(grep '^oom_kill ' memory.events | cut -d' ' -f2) && awk '{for(i=2;i<=NF;i++){split($i,a,"=");if(a[1]=="rbytes")r+=a[2];if(a[1]=="wbytes")w+=a[2]}}END{print "io",r+0,w+0}' io.stat`);
+  const r = inVm('cd "$1" && grep -E "^(usage_usec|throttled_usec) " cpu.stat && echo mem $(cat memory.current) && echo peak $(cat memory.peak 2>/dev/null || echo 0) && echo oom $(grep "^oom_kill " memory.events | cut -d" " -f2) && awk \'{for(i=2;i<=NF;i++){split($i,a,"=");if(a[1]=="rbytes")r+=a[2];if(a[1]=="wbytes")w+=a[2]}}END{print "io",r+0,w+0}\' io.stat', capDir);
   const v = (k: string) => Number(new RegExp(`^${k} (\\d+)`, "mu").exec(r.out)?.[1] ?? NaN);
   const io = /^io (\d+) (\d+)/mu.exec(r.out);
   return { atMs: Date.now(), cpuUsec: v("usage_usec"), memoryBytes: v("mem"), peakBytes: v("peak"), readBytes: Number(io?.[1] ?? NaN), writeBytes: Number(io?.[2] ?? NaN), oomKills: v("oom"), throttledUsec: v("throttled_usec") };
@@ -205,7 +231,7 @@ function writesByContainer(): Map<string, number> {
   const out = new Map<string, number>();
   if (!capDir) return out;
   const names = dk(["ps", "--format", "{{.ID}} {{.Names}}", "--filter", `name=${PROJECT}-`]).out.trim().split("\n").map((l) => l.split(" "));
-  const r = inVm(`cd ${capDir} && for d in */; do n=\${d%/}; w=$(awk '{for(i=2;i<=NF;i++){split($i,a,"=");if(a[1]=="wbytes")w+=a[2]}}END{print w+0}' "$d/io.stat" 2>/dev/null); echo "$n $w"; done`);
+  const r = inVm('cd "$1" && for d in */; do n=${d%/}; w=$(awk \'{for(i=2;i<=NF;i++){split($i,a,"=");if(a[1]=="wbytes")w+=a[2]}}END{print w+0}\' "$d/io.stat" 2>/dev/null); echo "$n $w"; done', capDir);
   for (const line of r.out.trim().split("\n")) {
     const [dir, w] = line.split(" ");
     const found = names.find(([id]) => dir?.includes(id));
@@ -221,7 +247,7 @@ function writesPerGroup(a: Map<string, number>, b: Map<string, number>, hours: n
   return Object.fromEntries(Object.entries(by).map(([g, bytes]) => [g, +((bytes / MiB) / shops / hours).toFixed(1)]));
 }
 
-const removeCap = () => inVm(`for d in $(find /sys/fs/cgroup -maxdepth 4 -type d -name ${CAP_CGROUP}); do rmdir $d; done; echo done`);
+const removeCap = () => inVm('for d in $(find /sys/fs/cgroup -maxdepth 4 -type d -name "$1"); do rmdir "$d"; done; echo done', CAP_CGROUP);
 
 const GiB = 1024;
 function stats(): { name: string; mib: number }[] {
@@ -405,8 +431,8 @@ async function main_(): Promise<void> {
     // last: it takes the first server down and makes a paired one in its place, so nothing may run after it
     await phase("trial", trialLease);
   } finally {
-    results.fleetLog = readFileSync(fleetLog, "utf8").split("\n").filter((l) => /alert|Guard|incident|recover/iu.test(l)).slice(-12);
     fleet.kill();
+    results.fleetLog = existsSync(fleetLog) ? readFileSync(fleetLog, "utf8").split("\n").filter((l) => /alert|Guard|incident|recover/iu.test(l)).slice(-12) : [];
   }
 }
 
@@ -530,7 +556,8 @@ async function panelAccess(shops: number) {
   const from = "panel-probe";
   const call = (shop: string, kind: string, method: string, path: string, body?: unknown) => {
     const token = readSecret("panel", "guard_agent_token"); // one token for the panel, presented to every Guard (the panel reads a single file)
-    const r = nodeEval(from, `fetch('http://g-${shop}-${kind}:8080${path}',{method:'${method}',headers:{authorization:'Bearer ${token}','content-type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,100)))`);
+    const opts = { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) };
+    const r = nodeEval(from, `fetch(${JSON.stringify(`http://g-${shop}-${kind}:8080${path}`)},${JSON.stringify(opts)}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,100)))`);
     return r.out.trim() || r.err.trim().slice(0, 120);
   };
   const shop = "glow-salon";
@@ -620,9 +647,18 @@ async function killUnderLoad() {
   const killedAt = Date.now();
   dk(["stop", "-t", "0", containerOf("g-glow-salon-razorpay")]); // stopped by hand: Docker does not restart it, so the window is the whole rest of the load
   const afterKillLinks = link();
-  await new Promise<void>((resolve) => child.on("close", () => resolve()));
+  let childErr = "";
+  await new Promise<void>((resolve) => {
+    const t = setTimeout(() => { child.kill(); childErr = "load child timed out"; resolve(); }, 60_000);
+    child.once("error", (e) => { clearTimeout(t); childErr = e.message; resolve(); });
+    child.once("close", () => { clearTimeout(t); resolve(); });
+  });
   const after = link();
-  const counts = (() => { try { return JSON.parse(out.trim().split("\n").at(-1) || "{}") as { ok?: number; refused?: number; unreachable?: number; other?: number }; } catch { return { error: (out || errOut).trim().slice(0, 160) }; } })();
+  const counts = (() => {
+    if (childErr) return { error: childErr };
+    try { return JSON.parse(out.trim().split("\n").at(-1) || "{}") as { ok?: number; refused?: number; unreachable?: number; other?: number }; }
+    catch { return { error: (out || errOut).trim().slice(0, 160) }; }
+  })();
   say(`load results: ${JSON.stringify(counts)}; links at the stand-in: before ${before.links}, 8 s in ${midLinks.links}, just after the kill ${afterKillLinks.links}, at the end ${after.links}`);
   check("under load, some calls went through before the kill", midLinks.links > before.links, { before: before.links, mid: midLinks.links });
   check("after the Razorpay Guard was stopped NOTHING reached the Razorpay stand-in", after.links === afterKillLinks.links && ("unreachable" in counts ? (counts.unreachable ?? 0) > 0 : false), { atKill: afterKillLinks.links, atEnd: after.links, unreachable: "unreachable" in counts ? counts.unreachable : counts, afterSeconds: Math.round((Date.now() - killedAt) / 1000) });
@@ -640,7 +676,7 @@ async function killUnderLoad() {
 function approvalFlow(approvalId: string, decision: "approve" | "deny" = "approve") {
   const secret = readSecret("relay", "glow-salon/owner_notify_secret");
   const ip = adminIpOf("g-glow-salon-razorpay");
-  const code = `const c=require('crypto');const raw=JSON.stringify({approval:'${approvalId}',decision:'${decision}',approver:'owner-glow-salon',at_ms:String(Date.now()),nonce:c.randomUUID()});const sig=c.createHmac('sha256','${secret}').update(raw).digest('hex');fetch('http://${ip}:8190/admin/notify',{method:'POST',body:raw,headers:{'content-type':'application/json','x-geo-signature':sig}}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,120)))`;
+  const code = `const c=require('crypto');const raw=JSON.stringify({approval:${JSON.stringify(approvalId)},decision:${JSON.stringify(decision)},approver:'owner-glow-salon',at_ms:String(Date.now()),nonce:c.randomUUID()});const sig=c.createHmac('sha256',${JSON.stringify(secret)}).update(raw).digest('hex');fetch(${JSON.stringify(`http://${ip}:8190/admin/notify`)},{method:'POST',body:raw,headers:{'content-type':'application/json','x-geo-signature':sig}}).then(async r=>console.log(r.status+' '+(await r.text()).slice(0,120)))`;
   return nodeEval("relay", code).out.trim();
 }
 
@@ -654,7 +690,10 @@ async function heldRefundSurvives() {
     headers: { authorization: `Bearer ${agent}`, "content-type": "application/json" },
     ...(body !== undefined ? { body } : {}),
   }));
-  const stand = (path: string, body?: unknown) => JSON.parse(nodeEval("ops", `fetch('http://standins:8790${path}',{${body ? `method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(r=>r.text()).then(t=>console.log(t))`).out.trim().split("\n").at(-1) ?? "{}");
+  const stand = (path: string, body?: unknown) => {
+    const opts = body !== undefined ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {};
+    return JSON.parse(nodeEval("ops", `fetch(${JSON.stringify(`http://standins:8790${path}`)},${JSON.stringify(opts)}).then(r=>r.text()).then(t=>console.log(t))`).out.trim().split("\n").at(-1) ?? "{}");
+  };
   const created = call("POST", "/v1/payment_links", { amount: 20000, currency: "INR", description: "deposit", reference_id: "held-1" });
   const linkId = created.body?.id;
   const paid = stand("/_standin/razorpay/pay", { request_id: linkId, deliver: false });
@@ -669,7 +708,7 @@ async function heldRefundSurvives() {
   const again = call("POST", `/v1/payments/${paymentId}/refund`, refund);
   check("after both restarts the same refund is still held, under the SAME approval", again.status === 202 && again.body?.guard?.detail?.approval === approval, { status: again.status, same: again.body?.guard?.detail?.approval === approval });
   const renewed = [await renewRelayCredential(ctxFor(), "glow-salon"), await renewRelayCredential(ctxFor(), "glow-salon")];
-  const reviews = nodeEval("relay", `fetch('http://${adminIpOf("g-glow-salon-razorpay")}:8190/admin/reviews',{headers:{authorization:'Bearer ${readSecret("relay", "glow-salon/read_token")}'}}).then(async r=>console.log(r.status+' '+(await r.text())))`).out.trim();
+  const reviews = nodeEval("relay", `fetch(${JSON.stringify(`http://${adminIpOf("g-glow-salon-razorpay")}:8190/admin/reviews`)},{headers:{authorization:${JSON.stringify(`Bearer ${readSecret("relay", "glow-salon/read_token")}`)}}}).then(async r=>console.log(r.status+' '+(await r.text())))`).out.trim();
   check("the relay's reading credential can be renewed twice, and the renewed one lists the held refund", renewed.every(Boolean) && reviews.startsWith("200") && reviews.includes(approval), { renewed, reviews: reviews.slice(0, 80) });
   const answer = typeof approval === "string" ? approvalFlow(approval) : "no approval id to answer";
   check("the owner's signed approval is accepted after the restarts", answer.startsWith("200"), answer);
@@ -683,7 +722,7 @@ async function heldRefundSurvives() {
 async function tripwireForced(fleetAdmin: string | undefined, fleetLog: string) {
   say("\n== a forced tripwire failure ==");
   const status = (service: string) => JSON.parse(exec("ops", ["node", "/app/bundle/services/ops.ts", "admin", service, "GET", "/admin/status"]).out.trim().split("\n").at(-1) ?? "{}");
-  const readyz = () => nodeEval("ops", `fetch('http://${adminIpOf("g-glow-salon-razorpay")}:8081/readyz').then(r=>console.log(r.status))`).out.trim();
+  const readyz = () => nodeEval("ops", `fetch(${JSON.stringify(`http://${adminIpOf("g-glow-salon-razorpay")}:8081/readyz`)}).then(r=>console.log(r.status))`).out.trim();
   check("before: /readyz is 200", readyz() === "200", "");
   const original = status("g-glow-salon-razorpay").body?.policy?.digest;
   // another process writes a policy for ANOTHER tool into this Guard's store, as a second replica on a shared store could: the case the tripwires exist for
@@ -715,7 +754,7 @@ a.prepare("INSERT INTO policy_log(digest,action,at_ms,note) VALUES(?,?,?,?)").ru
   const logLines = readFileSync(fleetLog, "utf8").split("\n").filter((l) => /guard|alert/iu.test(l)).slice(-6);
   check("fleet's alert for a Guard that is not ready fires (from the heartbeat the bundle sent)", heartbeat, logLines);
   if (fleetAdmin) {
-    const dep = nodeEval("ops", `fetch('http://host.docker.internal:18790/v1/deployments',{headers:{authorization:'Bearer ${fleetAdmin}'}}).then(r=>r.text()).then(t=>console.log(t.slice(0,1500)))`).out.trim();
+    const dep = nodeEval("ops", `fetch('http://host.docker.internal:18790/v1/deployments',{headers:{authorization:${JSON.stringify(`Bearer ${fleetAdmin}`)}}}).then(r=>r.text()).then(t=>console.log(t.slice(0,1500)))`).out.trim();
     results.fleetDeployments = dep.slice(0, 1200);
   }
   forge("original"); dc(["restart", "g-glow-salon-razorpay"]);
@@ -764,7 +803,7 @@ async function dataDuties() {
   const snap = await runBackup(ctxFor()); snap.lines.forEach(say);
   check("the nightly snapshot ran and every file in the bucket is age-encrypted", snap.ok && objects("geo-snaps") > 0, { objects: objects("geo-snaps") });
   // MinIO stores objects as xl.meta and part files (small ones inline); the bytes of an age file are in them as written, and a plain SQLite file would show its header
-  const grep = (pattern: string, dir: string) => sh("sh", ["-c", `grep -rlaF "${pattern}" "${join(SCRATCH, "minio", dir)}" | wc -l`]).out.trim();
+  const grep = (pattern: string, dir: string) => sh("sh", ["-c", 'grep -rlaF -- "$1" "$2" | wc -l', "--", pattern, join(SCRATCH, "minio", dir)]).out.trim();
   const ageFiles = Number(grep("age-encryption.org/v1", "geo-snaps")), plainFiles = Number(grep("SQLite format 3", "geo-snaps"));
   check("every snapshot object is an age file and none holds a plain SQLite database", ageFiles > 0 && plainFiles === 0, { ageFiles, plainFiles });
   const drill = await runDrill(ctxFor()); drill.lines.forEach(say);
@@ -776,7 +815,7 @@ async function dataDuties() {
   // age interop with the real tool
   const k = generateIdentity(); const dir = join(SCRATCH, "age"); mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "id.txt"), k.identity); writeFileSync(join(dir, "ours.age"), encrypt(Buffer.from("hello from node ".repeat(10000)), k.recipient));
-  const real = dk(["run", "--rm", "-v", `${dir}:/w`, "alpine:3.22", "sh", "-c", `apk add --no-cache age >/dev/null 2>&1 && age -d -i /w/id.txt /w/ours.age | head -c 16 && age -r ${k.recipient} -o /w/theirs.age /w/id.txt && echo && echo made`], { timeout: 180_000 });
+  const real = dk(["run", "--rm", "-v", `${dir}:/w`, "alpine:3.22", "sh", "-c", 'apk add --no-cache age >/dev/null 2>&1 && age -d -i /w/id.txt /w/ours.age | head -c 16 && age -r "$1" -o /w/theirs.age /w/id.txt && echo && echo made', "--", k.recipient], { timeout: 180_000 });
   const theirs = (() => { try { return decrypt(readFileSync(join(dir, "theirs.age")), k.identity).toString().startsWith("AGE-SECRET-KEY"); } catch { return false; } })();
   check("the real `age` opens what this writes, and this opens what `age` writes", real.out.startsWith("hello from node") && theirs, real.err.slice(0, 120) || real.out.slice(0, 40));
 }
@@ -905,7 +944,7 @@ async function ownAgent() {
   check("the nightly snapshot holds the agent: its record and each Guard's store, 5 objects", /snapshot \S+ written \(5 objects/u.test(line), line);
   const dir = join(SCRATCH, "minio", "geo-snaps", "proof", AGENT_NAME);
   const files = sh("find", [dir, "-type", "f", "-not", "-name", "xl.meta.tmp"]).out.trim().split("\n").filter(Boolean).length;
-  const grep = (pattern: string) => Number(sh("sh", ["-c", `grep -rlaF "${pattern}" "${dir}" | wc -l`]).out.trim());
+  const grep = (pattern: string) => Number(sh("sh", ["-c", 'grep -rlaF -- "$1" "$2" | wc -l', "--", pattern, dir]).out.trim());
   check("every object of it in the bucket is an age file; none holds the record or a Guard's store readable", files > 0 && grep("age-encryption.org/v1") >= 5 && grep("create_deposit_link") === 0 && grep("SQLite format 3") === 0, { files, ageFiles: grep("age-encryption.org/v1") });
   const drill = await runDrill(ctx); drill.lines.forEach(say);
   const dl = drill.lines.find((l) => l.startsWith(`${AGENT_NAME}:`)) ?? "";
@@ -916,7 +955,7 @@ async function ownAgent() {
   check("restore <agent> tries each Guard's backup first, then puts back its Guards' stores, its record and its key, and says what a restore loses", /is restored from the snapshot of/u.test(said) && /calendar, razorpay, whatsapp Guards' stores|razorpay, whatsapp, calendar Guards' stores/u.test(said) && /calls the agent made after it are not in the Guards or the record/u.test(said), said.slice(0, 300));
   await waitFor("the agent's Guards after the restore", () => guards.every(healthy), 120);
   const record = (() => { try { return JSON.parse(readFileSync(join(SERVER, "state", "records", `${AGENT_NAME}.json`), "utf8")) as { entries: { action: string }[] }; } catch { return { entries: [] }; } })();
-  const reviews = nodeEval("relay", `fetch('http://${adminIpOf(guards[0])}:8190/admin/reviews',{headers:{authorization:'Bearer ${readSecret("relay", `${AGENT_NAME}/read_token`)}'}}).then(r=>console.log(r.status))`).out.trim();
+  const reviews = nodeEval("relay", `fetch(${JSON.stringify(`http://${adminIpOf(guards[0])}:8190/admin/reviews`)},{headers:{authorization:${JSON.stringify(`Bearer ${readSecret("relay", `${AGENT_NAME}/read_token`)}`)}}}).then(r=>console.log(r.status))`).out.trim();
   check("after it: its Guards are (healthy), the approval the owner gave is in the restored store, the relay's renewed credential reads its Guard, and the record ends with a 'restored' entry after the snapshot's", guards.every(healthy) && opsAdmin(guards[0], "/admin/approvals?state=consumed").body?.approvals?.length === 1 && reviews === "200" && record.entries.length === lastSeq + 1 && record.entries.at(-1)?.action === "restored", { healthy: guards.every(healthy), reviews, entries: record.entries.length, snapshotAt: lastSeq });
   const again = await recordAgent(ctx, AGENT_NAME);
   const after = (() => { try { return JSON.parse(readFileSync(join(SERVER, "exports", AGENT_NAME, "record.json"), "utf8")) as { action: string; outcome: string }[]; } catch { return []; } })();
@@ -1080,8 +1119,8 @@ async function trialLease() {
     check("under the trial lease a customer's booking gets its deposit link (payment links are what a shop with no licence cannot make)", linked, "");
     results.trialLease = { deployment: paired.deploymentId, entry };
   } finally {
-    results.trialFleetLog = existsSync(fleetLog) ? readFileSync(fleetLog, "utf8").split("\n").filter((l) => /licence|trial|lease|pair/iu.test(l)).slice(-8) : [];
     fleet2.kill();
+    results.trialFleetLog = existsSync(fleetLog) ? readFileSync(fleetLog, "utf8").split("\n").filter((l) => /licence|trial|lease|pair/iu.test(l)).slice(-8) : [];
   }
 }
 
@@ -1255,7 +1294,7 @@ async function panelContainer() {
   // The shop was added from the command line, so the panel's store has no WhatsApp business number and the check would say not_configured without asking the Guard. The number
   // goes where the panel's own setup keeps it, in the real container, with the panel's own code: making the whole shop through the panel's forms would need an account, a
   // sign-in and the vault, which is another proof.
-  const number = exec("panel", ["node", "--input-type=module", "-e", `import { configFromEnv } from '/app/bundle/panel/config.ts'; import { createShops } from '/app/bundle/panel/shops.ts'; import { openStores } from '/app/bundle/panel/server.ts'; const c = configFromEnv(process.env); const { store } = openStores(c); const shops = createShops(c, store); const m = shops.meta('glow-salon'); shops.saveMeta('glow-salon', { ...m, whatsapp: { ...m.whatsapp, businessNumber: '${STANDIN_BUSINESS_NUMBER}' } }); console.log('saved');`]);
+  const number = exec("panel", ["node", "--input-type=module", "-e", `import { configFromEnv } from '/app/bundle/panel/config.ts'; import { createShops } from '/app/bundle/panel/shops.ts'; import { openStores } from '/app/bundle/panel/server.ts'; const c = configFromEnv(process.env); const { store } = openStores(c); const shops = createShops(c, store); const m = shops.meta('glow-salon'); shops.saveMeta('glow-salon', { ...m, whatsapp: { ...m.whatsapp, businessNumber: ${JSON.stringify(STANDIN_BUSINESS_NUMBER)} } }); console.log('saved');`]);
   check("the shop's WhatsApp number is in the panel's store, where its setup keeps it", number.out.trim().endsWith("saved"), number.out.trim().slice(-80) || number.err.slice(0, 200));
   const connection = exec("panel", ["node", "/app/bundle/services/connection-check.ts", "glow-salon"], { timeout: 120_000 });
   const parsed = (() => { try { return JSON.parse(connection.out.trim().split("\n").at(-1) ?? "{}"); } catch { return { raw: (connection.out || connection.err).slice(0, 300) }; } })();
@@ -1289,7 +1328,7 @@ async function shopKeyMounts() {
     : { uid: ins.uid, readable: ins.readable === true, shopKey: ins.exists["/run/secrets/person-keys"] === true, ...(ins.read_err ? { readErr: ins.read_err } : {}) };
   check("inside the runtime: not root, its record key readable as 64 hex digits, and no copy of the shop's key", (seen.uid ?? 0) > 0 && seen.readable === true && seen.shopKey === false, seen);
   check("the runtime that read it is up and (healthy): in live mode it does not start without the file", healthy(`rt-${shop}`), dc(["ps", `rt-${shop}`]).out.trim().split("\n").at(-1));
-  const panel = nodeEval("panel", `const fs=require('fs');const f='/run/secrets/person-keys/${shop}';try{const s=fs.statSync(f);console.log(JSON.stringify({uid:process.getuid(),owner:s.uid,mode:(s.mode&0o777).toString(8),readable:/^[0-9a-f]{64}$/.test(fs.readFileSync(f,'utf8').trim())}))}catch(e){console.log(JSON.stringify({error:e.code}))}`).out.trim().split("\n").at(-1) ?? "{}";
+  const panel = nodeEval("panel", `const fs=require('fs');const f=${JSON.stringify(`/run/secrets/person-keys/${shop}`)};try{const s=fs.statSync(f);console.log(JSON.stringify({uid:process.getuid(),owner:s.uid,mode:(s.mode&0o777).toString(8),readable:/^[0-9a-f]{64}$/.test(fs.readFileSync(f,'utf8').trim())}))}catch(e){console.log(JSON.stringify({error:e.code}))}`).out.trim().split("\n").at(-1) ?? "{}";
   const p = (() => { try { return JSON.parse(panel); } catch { return { raw: panel }; } })();
   check("inside the panel: its copy of the key is mounted 0600, owned by the user the panel runs as (not root), and readable", p.mode === "600" && p.uid > 0 && p.owner === p.uid && p.readable === true, p);
   results.shopKey = { deployerIsRoot: me === 0, runtime: seen, panel: p, note: me === 0 ? "the deployer ran as root: the panel ran as 1000 and its files were handed to that user" : "the deployer ran as a normal user, so the root deployer's path (files chowned to 1000) was not run here" };
@@ -1472,7 +1511,7 @@ async function heldRefundThroughRuntime() {
   let held: { seq: number; refs: Record<string, string> } | undefined;
   await waitFor("the refund to be held for the owner", () => { held = recordOf(shop).find((e) => e.action === "refund" && e.outcome === "held_for_owner" && e.conversation.endsWith(digits(c.from).slice(-6))); return !!held; }, 60);
   const approval = held?.refs.approval;
-  const reviews = () => nodeEval("relay", `fetch('http://${adminIpOf(`g-${shop}-razorpay`)}:8190/admin/reviews',{headers:{authorization:'Bearer ${readSecret("relay", `${shop}/read_token`)}'}}).then(async r=>console.log(r.status+' '+(await r.text())))`).out.trim();
+  const reviews = () => nodeEval("relay", `fetch(${JSON.stringify(`http://${adminIpOf(`g-${shop}-razorpay`)}:8190/admin/reviews`)},{headers:{authorization:${JSON.stringify(`Bearer ${readSecret("relay", `${shop}/read_token`)}`)}}}).then(async r=>console.log(r.status+' '+(await r.text())))`).out.trim();
   check("the cancellation's refund (₹200, above the owner's ₹100) is HELD by Guard, the runtime records it as held for the owner, nothing is refunded", !!approval && reviews().includes(approval!) && ((await st()).refunds ?? []).length === refundsBefore, { approval, refunds: ((await st()).refunds ?? []).length - refundsBefore });
   const before = recordOf(shop);
   dc(["restart", `g-${shop}-razorpay`]); await waitFor("the Guard", () => healthy(`g-${shop}-razorpay`), 90);

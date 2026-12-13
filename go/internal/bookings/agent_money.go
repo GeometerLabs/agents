@@ -14,6 +14,7 @@ import (
 	"github.com/GeometerLabs/agents/go/internal/guard"
 	"github.com/GeometerLabs/agents/go/internal/messaging"
 	"github.com/GeometerLabs/agents/go/internal/payments"
+	"github.com/GeometerLabs/agents/go/internal/payments/ownermarked"
 	"github.com/GeometerLabs/agents/go/internal/runtime"
 )
 
@@ -218,7 +219,7 @@ func (a *Agent) reconcilePayments(b *Booking) error {
 			a.post(BookEvent{Kind: "received", Case: b.ID, PaymentID: p.ID, AmountPaise: p.Amount, Method: "gateway", Evidence: "provider", For: "extra"}, func(m map[string]string) {
 				a.log(b, b.Customer, "record_deposit", "blocked", inputs, logMore{decisions: []Decision{rule}, refs: mergeRefs(map[string]string{"paymentId": p.ID, "amountPaise": i64(p.Amount)}, m)})
 			})
-			if err := a.handleExtraPayment(b, p.ID, p.Amount/100-p.AmountRefunded/100, rule); err != nil {
+			if err := a.handleExtraPayment(b, p.ID, (p.Amount-p.AmountRefunded)/100, rule); err != nil {
 				return err
 			}
 		}
@@ -265,6 +266,9 @@ func (a *Agent) afterDeposit(b *Booking) error {
 
 // completeBooking is agent.ts completeBooking: the deposit is recorded; now the calendar must show the booking too. Only then does the customer hear "booked".
 func (a *Agent) completeBooking(b *Booking) error {
+	if b.StartMs == nil || b.EndMs == nil {
+		return fmt.Errorf("booking %s has no slot times to confirm", b.ID)
+	}
 	want := wanted{*b.StartMs, *b.EndMs, "confirmed"}
 	a.log(b, b.Customer, "confirm_booking", "attempted", want)
 	found, err := a.ensureEvent(b, want)
@@ -351,7 +355,10 @@ func (a *Agent) handleExtraPayment(b *Booking, paymentID string, leftInr int64, 
 
 // refundUnbookable is agent.ts refundUnbookable: the deposit arrived but there is no booking it can confirm.
 func (a *Agent) refundUnbookable(b *Booking, why string) error {
-	amountInr := *b.DepositInr
+	amountInr := a.settings.Deposit.AmountInr
+	if b.DepositInr != nil {
+		amountInr = *b.DepositInr
+	}
 	limit := CheckRefundLimit(amountInr, a.settings.Cancellation.RefundLimitInr, amountInr, false, true)
 	result := payments.ResultStopped
 	if !limit.Blocked() {
@@ -748,6 +755,30 @@ func (a *Agent) onRecovery(ev map[string]any) error {
 			return nil
 		}
 		say("attempted", "asking the calendar again to confirm the booking the deposit paid for")
+		if b.State == AwaitingDeposit {
+			if a.ownerConfirms {
+				if !a.kit.SkipExpiryRecheck && b.HoldExpiresAt != nil && *b.HoldExpiresAt <= a.now() && b.StartMs != nil && b.EndMs != nil {
+					hours, clash, err := a.slotRules(b, *b.StartMs, *b.EndMs)
+					if err != nil {
+						return err
+					}
+					if hours.Blocked() || clash.Blocked() {
+						a.releaseSlot(b, "the hold ran out and another booking took the slot")
+						_ = b.MoveTo(Expired)
+						var paise int64
+						if b.DepositInr != nil {
+							paise = *b.DepositInr * 100
+						} else {
+							paise = a.depositPaise()
+						}
+						a.lateMark(b, ownermarked.OwnerMark{ID: b.DepositPaymentID, AmountPaise: paise}, paise)
+						return nil
+					}
+				}
+				return a.completeBooking(b)
+			}
+			return a.afterDeposit(b) // rechecks slot availability if the hold elapsed before confirming
+		}
 		return a.completeBooking(b) // sends "booked" only if the calendar now shows it
 	case "ask_owner_again":
 		if a.marks != nil && a.markAskAgain(b, say) {

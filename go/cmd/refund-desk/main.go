@@ -323,6 +323,10 @@ func runServerCLI(args []string) error {
 		Addr:              listenAddr,
 		Handler:           refunddesk.NewHandler(desk),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	ln, err := net.Listen("tcp", listenAddr)

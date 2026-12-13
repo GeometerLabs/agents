@@ -356,12 +356,12 @@ func NormalisePhone(raw any) string {
 	d := string(digits)
 	if strings.HasPrefix(t, "+") {
 		if strings.HasPrefix(d, "91") {
-			if regexp.MustCompile(`^91[6-9]\d{9}$`).MatchString(d) {
+			if phoneINWithCountryRe.MatchString(d) {
 				return "+" + d
 			}
 			return ""
 		}
-		if regexp.MustCompile(`^[1-9]\d{7,14}$`).MatchString(d) {
+		if phoneE164DigitsRe.MatchString(d) {
 			return "+" + d
 		}
 		return ""
@@ -372,13 +372,18 @@ func NormalisePhone(raw any) string {
 	} else if len(d) == 12 && strings.HasPrefix(d, "91") {
 		local = d[2:]
 	}
-	if regexp.MustCompile(`^[6-9]\d{9}$`).MatchString(local) {
+	if phoneINLocalRe.MatchString(local) {
 		return "+91" + local
 	}
 	return ""
 }
 
-var nameRe = regexp.MustCompile(`^[\p{L}\p{M}][\p{L}\p{M} .'-]*$`)
+var (
+	phoneINWithCountryRe = regexp.MustCompile(`^91[6-9]\d{9}$`)
+	phoneE164DigitsRe    = regexp.MustCompile(`^[1-9]\d{7,14}$`)
+	phoneINLocalRe       = regexp.MustCompile(`^[6-9]\d{9}$`)
+	nameRe               = regexp.MustCompile(`^[\p{L}\p{M}][\p{L}\p{M} .'-]*$`)
+)
 
 // NormaliseName is contact.ts normaliseName: NFC, every run of (JavaScript) white space one space, trimmed, 1 to 60 UTF-16 units, letters of any script and . ' - only.
 func NormaliseName(raw any) string {

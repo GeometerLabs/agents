@@ -61,14 +61,22 @@ func isLang(l string) bool {
 	return false
 }
 
+var backSoonLangRes = func() []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(BackSoon))
+	for i, b := range BackSoon {
+		out[i] = regexp.MustCompile(`(^|[,\s])` + b.Lang + `(-|;|,|$)`)
+	}
+	return out
+}()
+
 // backSoonLanguage: ?lang=, else the browser's Accept-Language, else the shop's own first language, else English. A file that cannot be read never fails this page.
 func backSoonLanguage(p Paths, r *http.Request) string {
 	if l := r.URL.Query().Get("lang"); isLang(l) {
 		return l
 	}
 	header := strings.ToLower(r.Header.Get("accept-language"))
-	for _, b := range BackSoon {
-		if regexp.MustCompile(`(^|[,\s])` + b.Lang + `(-|;|,|$)`).MatchString(header) {
+	for i, b := range BackSoon {
+		if backSoonLangRes[i].MatchString(header) {
 			return b.Lang
 		}
 	}

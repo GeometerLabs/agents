@@ -144,7 +144,7 @@ type sqlExec interface {
 func OpenLedger(dataDir string) (*Ledger, error) {
 	var dsn, file string
 	if dataDir == ":memory:" {
-		dsn = "file::memory:?cache=shared&_txlock=immediate"
+		dsn = "file::memory:?_txlock=immediate"
 		file = ":memory:"
 	} else {
 		if err := os.MkdirAll(dataDir, 0o700); err != nil {

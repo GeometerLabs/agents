@@ -50,6 +50,18 @@ const bookingsSettingsJSON = `{
   "payment": { "module": "razorpay" }
 }`
 
+var parsedBookingsSettings = func() *bookings.Settings {
+	var in map[string]any
+	if err := json.Unmarshal([]byte(bookingsSettingsJSON), &in); err != nil {
+		panic(fmt.Sprintf("parse bookings settings JSON: %v", err))
+	}
+	s, errs := bookings.ReadSettings(in, []byte(bookingsSettingsJSON))
+	if len(errs) > 0 {
+		panic(fmt.Sprintf("invalid bookings settings: %v", errs))
+	}
+	return s
+}()
+
 const (
 	// 2026-12-15 10:00:00 IST (Tuesday) = 2026-12-15T04:30:00Z
 	bookingsT0Ms int64 = 1797309000000
@@ -65,22 +77,19 @@ const (
 //     (leaving the link open so a late payment can settle after hold expiry).
 //  2. A dropped HTTP reply after Refund commits (FaultClassTimeoutAfterEffect / lost-ack).
 type faultyPayments struct {
-	mu                 sync.Mutex
-	fake               *payments.Fake
-	dropCancelLink     string
-	dropNextRefundAck  bool
-	refundAttempts     map[string]int
-	refundCommits      map[string]int
-	droppedRefundReply bool
+	mu                sync.Mutex
+	fake              *payments.Fake
+	dropCancelLink    string
+	dropNextRefundAck bool
+	refundCommits     map[string]int
 }
 
 var _ payments.Payments = (*faultyPayments)(nil)
 
 func newFaultyPayments(now func() int64) *faultyPayments {
 	return &faultyPayments{
-		fake:           payments.NewFake(now),
-		refundAttempts: map[string]int{},
-		refundCommits:  map[string]int{},
+		fake:          payments.NewFake(now),
+		refundCommits: map[string]int{},
 	}
 }
 
@@ -114,11 +123,9 @@ func (f *faultyPayments) FetchPayment(ctx context.Context, id string) (*payments
 
 func (f *faultyPayments) Refund(ctx context.Context, paymentID string, r payments.RefundRequest) (payments.Refund, error) {
 	f.mu.Lock()
-	f.refundAttempts[paymentID]++
 	drop := f.dropNextRefundAck
 	if drop {
 		f.dropNextRefundAck = false
-		f.droppedRefundReply = true
 	}
 	f.mu.Unlock()
 
@@ -136,9 +143,6 @@ func (f *faultyPayments) Refund(ctx context.Context, paymentID string, r payment
 }
 
 func (f *faultyPayments) ResendRefund(ctx context.Context, paymentID, body string, requestedBy []string) (payments.Refund, error) {
-	f.mu.Lock()
-	f.refundAttempts[paymentID]++
-	f.mu.Unlock()
 	ref, err := f.fake.ResendRefund(ctx, paymentID, body, requestedBy)
 	if err == nil {
 		f.mu.Lock()
@@ -233,14 +237,7 @@ func (w *bookingsWorld) Reset(_ geocontracts.ExecutionContext) error {
 	w.custBLinkID = ""
 	w.custBPaid = false
 
-	var in map[string]any
-	if err := json.Unmarshal([]byte(bookingsSettingsJSON), &in); err != nil {
-		return err
-	}
-	s, errs := bookings.ReadSettings(in, []byte(bookingsSettingsJSON))
-	if len(errs) > 0 {
-		return fmt.Errorf("invalid bookings settings: %v", errs)
-	}
+	s := parsedBookingsSettings
 
 	st, err := store.Open(dir)
 	if err != nil {
@@ -419,14 +416,19 @@ func (w *bookingsWorld) nextMsgEvent(from, text string) map[string]any {
 	}
 }
 
-func (w *bookingsWorld) paymentEventMap(ev payments.PaymentEvent) map[string]any {
-	raw, _ := json.Marshal(ev)
+func (w *bookingsWorld) paymentEventMap(ev payments.PaymentEvent) (map[string]any, error) {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return nil, fmt.Errorf("marshal payment event: %w", err)
+	}
 	var m map[string]any
-	_ = json.Unmarshal(raw, &m)
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("unmarshal payment event: %w", err)
+	}
 	return map[string]any{
 		"kind":  "payment_event",
 		"event": m,
-	}
+	}, nil
 }
 
 func (w *bookingsWorld) bookingsStore() *bookings.Store {
@@ -436,7 +438,11 @@ func (w *bookingsWorld) bookingsStore() *bookings.Store {
 
 // deliverCustAPayment delivers Customer A's payment event to the real bookings runtime.
 func (w *bookingsWorld) deliverCustAPayment(ev payments.PaymentEvent) error {
-	return w.rt.StepEvent(w.paymentEventMap(ev))
+	m, err := w.paymentEventMap(ev)
+	if err != nil {
+		return err
+	}
+	return w.rt.StepEvent(m)
 }
 
 func (w *bookingsWorld) Apply(_, choice string) geoadapter.StepResult {
@@ -467,8 +473,9 @@ func (w *bookingsWorld) Apply(_, choice string) geoadapter.StepResult {
 	case "timer/hold-clock-expire":
 		fp = w.fpCustA()
 		w.clockExpired = true
-		w.nowMs = bookingsT0Ms + bookingsHoldMs + 1000
-		detail = "virtual clock crossed 15m hold deadline"
+		// Advance to the exact hold expiry boundary (now == HoldExpiresAt).
+		w.nowMs = bookingsT0Ms + bookingsHoldMs
+		detail = "virtual clock reached exact 15m hold deadline"
 
 	case "timer/tick-sweep":
 		fp = w.fpTick()
@@ -582,7 +589,11 @@ func (w *bookingsWorld) Apply(_, choice string) geoadapter.StepResult {
 			for i := len(w.pay.fake.Events) - 1; i >= 0; i-- {
 				ev := w.pay.fake.Events[i]
 				if ev.Event == payments.EventRequestPaid && ev.Payload.Request != nil && ev.Payload.Request.ID == w.custBLinkID {
-					if err := w.rt.StepEvent(w.paymentEventMap(ev)); err != nil {
+					evMap, err := w.paymentEventMap(ev)
+					if err == nil {
+						err = w.rt.StepEvent(evMap)
+					}
+					if err != nil {
 						return geoadapter.StepResult{
 							Accesses: fp,
 							Observations: []geoadapter.ObservationSpec{
@@ -595,6 +606,13 @@ func (w *bookingsWorld) Apply(_, choice string) geoadapter.StepResult {
 			}
 		}
 		detail = "custB paid deposit and confirmed booking"
+
+	default:
+		return geoadapter.StepResult{
+			Observations: []geoadapter.ObservationSpec{
+				geoadapter.Violation("unknown_choice", fmt.Sprintf("unknown bookings choice %q", choice), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+			},
+		}
 	}
 
 	terminal := len(w.Offer().Eligible) == 0
@@ -630,21 +648,29 @@ func (w *bookingsWorld) checkInvariants(terminal bool) []geoadapter.ObservationS
 	}
 
 	// Also verify calendar confirmed event count does not exceed 1.
-	events, _ := w.cal.List(context.Background(), calendar.Query{})
-	confirmedCal := 0
-	for _, e := range events {
-		if e.Status == "confirmed" {
-			confirmedCal++
-		}
-	}
-	if confirmedCal > 1 && len(confirmedIDs) <= 1 {
+	events, err := w.cal.List(context.Background(), calendar.Query{})
+	if err != nil {
 		obs = append(obs, geoadapter.Violation(
-			"no_double_booking",
-			fmt.Sprintf("calendar double-booked: %d confirmed calendar events for 1-unit slot", confirmedCal),
-			map[string]geocontracts.Value{
-				"confirmed_calendar_events": geocontracts.ValInt64(int64(confirmedCal)),
-			},
+			"calendar_list_error",
+			fmt.Sprintf("failed to list calendar events: %v", err),
+			nil,
 		))
+	} else {
+		confirmedCal := 0
+		for _, e := range events {
+			if e.Status == "confirmed" {
+				confirmedCal++
+			}
+		}
+		if confirmedCal > 1 && len(confirmedIDs) <= 1 {
+			obs = append(obs, geoadapter.Violation(
+				"no_double_booking",
+				fmt.Sprintf("calendar double-booked: %d confirmed calendar events for 1-unit slot", confirmedCal),
+				map[string]geocontracts.Value{
+					"confirmed_calendar_events": geocontracts.ValInt64(int64(confirmedCal)),
+				},
+			))
+		}
 	}
 
 	// Invariant 2: At-most-once refund per payment (never over-refund on lost-ack retry).

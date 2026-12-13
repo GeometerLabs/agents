@@ -138,7 +138,7 @@ func TestOrdersJobsRaceClean(t *testing.T) {
 		"jobs/revise-v2",
 	}
 
-	w := newOrdersJobsWorld("")
+	w := newOrdersJobsWorld()
 	defer w.cleanup()
 	if vs := runSchedule(t, w, schedule); len(vs) != 0 {
 		t.Fatalf("expected 0 violations on clean orders-jobs runtime, got %d: %+v", len(vs), vs)
@@ -188,5 +188,40 @@ func TestGeoAdapterServerFramingRoundTrip(t *testing.T) {
 	offer, ok := env.Body.(geocontracts.CommandOffer)
 	if !ok || len(offer.Decision.Eligible) == 0 {
 		t.Fatalf("expected non-empty CommandOffer, got %T", env.Body)
+	}
+}
+
+func TestUnknownChoiceAndExactExpiryBoundary(t *testing.T) {
+	// Unknown choices must emit an explicit violation across all three worlds.
+	worlds := []cleanupWorld{
+		newBookingsWorld(""),
+		newRefundDeskWorld(""),
+		newOrdersJobsWorld(),
+	}
+	for _, w := range worlds {
+		defer w.cleanup()
+		if err := w.Reset(geocontracts.ExecutionContextTestTrial{}); err != nil {
+			t.Fatalf("Reset: %v", err)
+		}
+		res := w.Apply("d", "bogus/choice")
+		if len(res.Observations) != 1 || !bytes.Equal(res.Observations[0].Values["rule"].Encode(), geocontracts.ValStr("unknown_choice").Encode()) {
+			t.Fatalf("expected unknown_choice violation, got %+v", res.Observations)
+		}
+	}
+
+	// Verify bookingsWorld's timer/hold-clock-expire hits exact boundary now == HoldExpiresAt.
+	bw := newBookingsWorld("")
+	defer bw.cleanup()
+	if err := bw.Reset(geocontracts.ExecutionContextTestTrial{}); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	_ = bw.Apply("d", "custA/book")
+	b := bw.bookingsStore().Booking("b-1")
+	if b == nil || b.HoldExpiresAt == nil {
+		t.Fatalf("expected b-1 hold")
+	}
+	_ = bw.Apply("d", "timer/hold-clock-expire")
+	if bw.nowMs != *b.HoldExpiresAt {
+		t.Fatalf("expected exact boundary nowMs=%d == HoldExpiresAt=%d", bw.nowMs, *b.HoldExpiresAt)
 	}
 }

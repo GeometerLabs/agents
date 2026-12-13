@@ -9,6 +9,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 
 	"github.com/GeometerLabs/monorepo/contracts/go/geoadapter"
 )
@@ -34,13 +37,13 @@ func newWorld(mode, bug string) (cleanupWorld, error) {
 		if bug != "" {
 			return nil, fmt.Errorf("unknown -bug %q for mode %s", bug, mode)
 		}
-		return newOrdersJobsWorld(bug), nil
+		return newOrdersJobsWorld(), nil
 	default:
 		return nil, fmt.Errorf("unknown -mode %q (supported: bookings-timer-race, refund-desk-race, orders-jobs-race)", mode)
 	}
 }
 
-func main() {
+func run() int {
 	mode := flag.String("mode", "bookings-timer-race", "bookings-timer-race | refund-desk-race | orders-jobs-race")
 	bug := flag.String("bug", "", "optional negative-test bug injection: skip-expiry-recheck | skip-idempotency")
 	flag.Parse()
@@ -48,13 +51,31 @@ func main() {
 	w, err := newWorld(*mode, *bug)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "agents-explore-adapter: %v\n", err)
-		os.Exit(2)
+		return 2
 	}
-	defer w.cleanup()
+
+	var cleanupOnce sync.Once
+	doCleanup := func() { cleanupOnce.Do(w.cleanup) }
+	defer doCleanup()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	go func() {
+		if _, ok := <-sigCh; ok {
+			doCleanup()
+			os.Exit(130)
+		}
+	}()
 
 	srv := geoadapter.NewServer(w, geoadapter.WithSourceID("agents-explore-"+*mode))
 	if err := srv.ServeStdio(); err != nil {
 		fmt.Fprintf(os.Stderr, "agents-explore-adapter: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
+}
+
+func main() {
+	os.Exit(run())
 }

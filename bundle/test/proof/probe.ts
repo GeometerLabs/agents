@@ -7,7 +7,7 @@
 //
 // Containers that still run on node:26-alpine (ops, relay, panel, panel-probe) continue to work with node -e when probed.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { GO_CACHE_VOLUME, goBuilderOf } from "../../lib/go-build.ts";
 
@@ -40,7 +40,7 @@ export function dockerArchToGoArch(raw: string): "amd64" | "arm64" {
 
 function defaultHostRun(command: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {}): CmdResult {
   const r = spawnSync(command, args, { encoding: "utf8", cwd: o.cwd, env: o.env, timeout: o.timeout ?? 300_000, maxBuffer: 64 * 1024 * 1024 });
-  return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr || r.error?.message || "" };
 }
 
 export type BuildProbeResult =
@@ -66,19 +66,26 @@ export function buildProofProbe(opts: {
   mkdirSync(dirname(opts.outFile), { recursive: true });
   const arch = opts.goArch ?? dockerArchToGoArch(run("docker", ["info", "--format", "{{.Architecture}}"], { timeout: 15_000 }).out);
 
+  const outDir = dirname(opts.outFile);
+  const tmpName = `${basename(opts.outFile)}.tmp.${process.pid}.${Date.now()}`;
+  const tmpFile = join(outDir, tmpName);
+  const cleanupTmp = () => { if (existsSync(tmpFile)) rmSync(tmpFile, { force: true }); };
+
   // Fast path: host Go toolchain (cross-compiles to static Linux binary in <1s).
   const hostGo = run("go", [
     "build", "-trimpath", "-mod=readonly", "-buildvcs=false", "-ldflags", "-s -w",
-    "-o", opts.outFile, "./cmd/proof-probe",
+    "-o", tmpFile, "./cmd/proof-probe",
   ], {
     cwd: goDir,
     env: { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: arch, GOTOOLCHAIN: "local" },
     timeout: 180_000,
   });
-  if (hostGo.code === 0 && existsSync(opts.outFile)) {
-    chmodSync(opts.outFile, 0o755);
+  if (hostGo.code === 0 && existsSync(tmpFile)) {
+    chmodSync(tmpFile, 0o755);
+    renameSync(tmpFile, opts.outFile);
     return { ok: true, path: opts.outFile, method: "go", arch };
   }
+  cleanupTmp();
 
   // Fallback: pinned Go builder image in Docker (works on runners without host Go).
   const builder = goBuilderOf(opts.appDir);
@@ -86,20 +93,20 @@ export function buildProofProbe(opts: {
     return { ok: false, reason: `host go failed (${(hostGo.err || hostGo.out).trim().slice(0, 120)}) and ${builder.problem}` };
   }
   const user = typeof process.getuid === "function" ? `${process.getuid()}:${process.getgid?.() ?? 0}` : "1000:1000";
-  const outDir = dirname(opts.outFile);
-  const outName = basename(opts.outFile);
   const dockerBuild = run("docker", [
     "run", "--rm", "--user", user,
     "-e", "CGO_ENABLED=0", "-e", "GOOS=linux", "-e", `GOARCH=${arch}`, "-e", "GOTOOLCHAIN=local",
     "-e", "GOPATH=/go", "-e", "GOCACHE=/go/build-cache", "-e", "HOME=/tmp",
     "-v", `${goDir}:/src:ro`, "-v", `${outDir}:/out`, "-v", `${GO_CACHE_VOLUME}:/go`, "-w", "/src",
     builder.ref, "go", "build", "-trimpath", "-mod=readonly", "-buildvcs=false", "-ldflags", "-s -w",
-    "-o", `/out/${outName}`, "./cmd/proof-probe",
+    "-o", `/out/${tmpName}`, "./cmd/proof-probe",
   ], { timeout: 300_000 });
-  if (dockerBuild.code === 0 && existsSync(opts.outFile)) {
-    chmodSync(opts.outFile, 0o755);
+  if (dockerBuild.code === 0 && existsSync(tmpFile)) {
+    chmodSync(tmpFile, 0o755);
+    renameSync(tmpFile, opts.outFile);
     return { ok: true, path: opts.outFile, method: "docker", arch };
   }
+  cleanupTmp();
   return { ok: false, reason: `could not build proof-probe (host go: ${(hostGo.err || hostGo.out).trim().slice(0, 120)}; docker: ${(dockerBuild.err || dockerBuild.out).trim().slice(0, 160)})` };
 }
 
@@ -181,8 +188,8 @@ export function probeHttpBatch(exec: ServiceExec, service: string, req: HttpBatc
   try {
     const parsed = JSON.parse(line);
     if (Array.isArray(parsed)) return parsed as HttpProbeResult[];
-  } catch { /* fall through */ }
-  return [];
+  } catch { /* fall through to DID-NOT-RUN */ }
+  return [{ status: 0, body: "", error: didNotRun(r) }];
 }
 
 /** Format a raw HTTP response the same way run.ts's hostileRuntime checks expect: `<status line> | <body snippet>`. */

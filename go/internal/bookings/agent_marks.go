@@ -219,6 +219,20 @@ func (a *Agent) reconcileMarks(b *Booking) (markOutcome, error) {
 		a.tellOwner(b, b.Customer, "owner_upi_part", sayOpts{markedInr: rupeesOf(total), leftInr: rupeesOf(deposit - total), upiCode: codeOf(r.Code), offer: a.receivedButtons(r, deposit-total)})
 		return markPart, nil
 	}
+	if b.State == AwaitingDeposit && !a.kit.SkipExpiryRecheck && b.HoldExpiresAt != nil && *b.HoldExpiresAt <= a.now() && b.StartMs != nil && b.EndMs != nil {
+		// The hold already elapsed before onTick transitioned b to Expired: another
+		// customer may have legally claimed the slot. Re-check slot availability before confirming.
+		hours, clash, err := a.slotRules(b, *b.StartMs, *b.EndMs)
+		if err != nil {
+			return markNone, err
+		}
+		if hours.Blocked() || clash.Blocked() {
+			a.releaseSlot(b, "the hold ran out and another booking took the slot")
+			_ = b.MoveTo(Expired)
+			a.lateMark(b, last, total)
+			return markLate, nil
+		}
+	}
 	b.DepositPaymentID = last.ID
 	b.DepositInr = ptr(a.settings.Deposit.AmountInr)
 	if total > deposit {

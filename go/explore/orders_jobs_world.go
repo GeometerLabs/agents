@@ -83,6 +83,29 @@ const jobsRepairSettingsJSON = `{
   "refund": { "limitInr": 200 }
 }`
 
+var (
+	parsedOrdersRaw map[string]any
+	parsedOrdersSet *orders.Settings
+	parsedJobsSet   *jobs.Settings
+)
+
+func init() {
+	if err := json.Unmarshal([]byte(ordersHoldSettingsJSON), &parsedOrdersRaw); err != nil {
+		panic(fmt.Sprintf("parse orders settings JSON: %v", err))
+	}
+	oset, oerrs := orders.ReadSettings(parsedOrdersRaw, []byte(ordersHoldSettingsJSON))
+	if len(oerrs) > 0 {
+		panic(fmt.Sprintf("invalid orders settings: %v", oerrs))
+	}
+	parsedOrdersSet = oset
+
+	jset, jerrs := jobs.ParseSettings([]byte(jobsRepairSettingsJSON))
+	if len(jerrs) > 0 {
+		panic(fmt.Sprintf("invalid jobs settings: %v", jerrs))
+	}
+	parsedJobsSet = jset
+}
+
 const (
 	// 2026-12-16 10:30:00 IST = 2026-12-16T05:00:00Z (before morning 12:00 cutoff)
 	ordersT0Ms int64 = 1797397200000
@@ -151,8 +174,6 @@ func (m *faultyMessaging) GetMessage(ctx context.Context, id string) (*messaging
 // 1 last unit, virtual hold expiry timer + lost-ack) AND the REAL internal/jobs
 // job-card SQLite state machine concurrently under geo/2 DPOR.
 type ordersJobsWorld struct {
-	bug string
-
 	trialDir string
 
 	// Orders subsystem (real SQLite + internal/orders + internal/runtime)
@@ -165,8 +186,6 @@ type ordersJobsWorld struct {
 
 	b1Approved        bool
 	b1ApproveChoice   string
-	b1ApproveLostAck  bool
-	b1RetryRan        bool
 	b1Collected       bool
 	b2Approved        bool
 	ordersHoldExpired bool
@@ -182,11 +201,10 @@ type ordersJobsWorld struct {
 	jobDeclined bool
 	jobRevised  bool
 	jobReady    bool
-	jobHanded   bool
 }
 
-func newOrdersJobsWorld(bug string) *ordersJobsWorld {
-	return &ordersJobsWorld{bug: bug}
+func newOrdersJobsWorld() *ordersJobsWorld {
+	return &ordersJobsWorld{}
 }
 
 func (w *ordersJobsWorld) cleanup() {
@@ -222,8 +240,6 @@ func (w *ordersJobsWorld) Reset(_ geocontracts.ExecutionContext) error {
 
 	w.b1Approved = false
 	w.b1ApproveChoice = ""
-	w.b1ApproveLostAck = false
-	w.b1RetryRan = false
 	w.b1Collected = false
 	w.b2Approved = false
 	w.ordersHoldExpired = false
@@ -232,21 +248,14 @@ func (w *ordersJobsWorld) Reset(_ geocontracts.ExecutionContext) error {
 	w.jobDeclined = false
 	w.jobRevised = false
 	w.jobReady = false
-	w.jobHanded = false
 
 	// ---- Initialize REAL Orders pickup-hold shop ----
 	ordersDir := dir + "/orders"
 	if err := os.MkdirAll(ordersDir, 0o700); err != nil {
 		return err
 	}
-	var in map[string]any
-	if err := json.Unmarshal([]byte(ordersHoldSettingsJSON), &in); err != nil {
-		return err
-	}
-	oset, errs := orders.ReadSettings(in, []byte(ordersHoldSettingsJSON))
-	if len(errs) > 0 {
-		return fmt.Errorf("invalid orders settings: %v", errs)
-	}
+	in := parsedOrdersRaw
+	oset := parsedOrdersSet
 	ost, err := store.Open(ordersDir)
 	if err != nil {
 		return err
@@ -318,10 +327,7 @@ func (w *ordersJobsWorld) Reset(_ geocontracts.ExecutionContext) error {
 
 	// ---- Initialize REAL Jobs shop ----
 	jobsDir := dir + "/jobs"
-	jset, jerrs := jobs.ParseSettings([]byte(jobsRepairSettingsJSON))
-	if len(jerrs) > 0 {
-		return fmt.Errorf("invalid jobs settings: %v", jerrs)
-	}
+	jset := parsedJobsSet
 	jst, err := jobs.OpenStore(jobsDir)
 	if err != nil {
 		return err
@@ -503,7 +509,6 @@ func (w *ordersJobsWorld) Apply(_, choice string) geoadapter.StepResult {
 		w.b1Approved = true
 		w.b1ApproveChoice = choice
 		isLostAck := choice == "orders/approve-b1+lost-ack"
-		w.b1ApproveLostAck = isLostAck
 		if isLostAck {
 			w.ordersMsg.mu.Lock()
 			w.ordersMsg.dropNextAck = true
@@ -515,37 +520,57 @@ func (w *ordersJobsWorld) Apply(_, choice string) geoadapter.StepResult {
 		w.ordersMsg.mu.Unlock()
 		if isLostAck {
 			// Owner did not receive the ack and retries "approve o-1": must stay idempotent!
-			_ = w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "approve o-1"))
-			w.b1RetryRan = true
+			if rerr := w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "approve o-1")); rerr != nil {
+				return geoadapter.StepResult{
+					Accesses: fp,
+					Observations: []geoadapter.ObservationSpec{
+						geoadapter.Violation("runtime_error", rerr.Error(), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+					},
+				}
+			}
 			detail = fmt.Sprintf("approve o-1 hit lost-ack (%v) and owner retry stayed idempotent", err)
 		} else if err != nil {
-			detail = fmt.Sprintf("approve o-1 error: %v", err)
+			return geoadapter.StepResult{
+				Accesses: fp,
+				Observations: []geoadapter.ObservationSpec{
+					geoadapter.Violation("runtime_error", err.Error(), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+				},
+			}
 		} else {
 			detail = "owner approved o-1 pickup hold"
 		}
 
-	case "orders/retry-approve-b1":
-		fp = fpOrders()
-		w.b1RetryRan = true
-		_ = w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "approve o-1"))
-		detail = "owner retried approve o-1 after lost-ack"
-
 	case "orders/approve-b2":
 		fp = fpOrders()
 		w.b2Approved = true
-		_ = w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "approve o-2"))
+		if err := w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "approve o-2")); err != nil {
+			return geoadapter.StepResult{
+				Accesses: fp,
+				Observations: []geoadapter.ObservationSpec{
+					geoadapter.Violation("runtime_error", err.Error(), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+				},
+			}
+		}
 		detail = "owner attempted approve o-2 pickup hold"
 
 	case "timer/pickup-hold-expiry":
 		fp = fpOrders()
 		w.ordersHoldExpired = true
-		w.ordersNowMs = ordersMorningEndMs + 1000
-		detail = "virtual clock crossed morning pickup hold expiry (13:00:01 IST)"
+		// Advance to the exact pickup hold expiry boundary (now == HoldExpiresAt).
+		w.ordersNowMs = ordersMorningEndMs
+		detail = "virtual clock reached exact morning pickup hold expiry (13:00:00 IST)"
 
 	case "orders/collect-b1":
 		fp = fpOrders()
 		w.b1Collected = true
-		_ = w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "collected o-1"))
+		if err := w.ordersRT.StepEvent(w.nextOrdersMsg(ordersOwnerPhone, "collected o-1")); err != nil {
+			return geoadapter.StepResult{
+				Accesses: fp,
+				Observations: []geoadapter.ObservationSpec{
+					geoadapter.Violation("runtime_error", err.Error(), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+				},
+			}
+		}
 		detail = "staff attempted collected o-1"
 
 	// ---- Jobs steps ----
@@ -573,11 +598,17 @@ func (w *ordersJobsWorld) Apply(_, choice string) geoadapter.StepResult {
 	case "jobs/complete-flow":
 		fp = fpJobs()
 		w.jobReady = true
-		w.jobHanded = true
 		_, rerr := w.jobsAgent.MarkReadyForPickup(ctx, jobsTechPhone, w.jobID)
 		obs = append(obs, w.checkJobsInvariants("jobs/mark-ready")...)
 		_, _, herr := w.jobsAgent.RecordHandover(ctx, jobsTechPhone, w.jobID)
 		detail = fmt.Sprintf("mark ready err=%v; handover err=%v", rerr, herr)
+
+	default:
+		return geoadapter.StepResult{
+			Observations: []geoadapter.ObservationSpec{
+				geoadapter.Violation("unknown_choice", fmt.Sprintf("unknown orders-jobs choice %q", choice), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+			},
+		}
 	}
 
 	obs = append(obs, w.checkOrdersInvariants()...)

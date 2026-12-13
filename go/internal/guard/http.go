@@ -32,6 +32,8 @@ import (
 // DefaultTimeoutMs is http.ts DEFAULT_TIMEOUT_MS.
 const DefaultTimeoutMs = 10_000
 
+const maxRespBytes = 10 << 20 // 10 MiB cap on upstream/Guard HTTP responses
+
 // Reply is what the service answered (http.ts HttpReply). Body is nil when the reply had no body; a body that was not JSON on a non-2xx is {"raw": the first 200 characters}.
 type Reply struct {
 	Status int
@@ -85,7 +87,7 @@ func New(baseURL, what string, timeoutMs int, agentToken string) (*Client, error
 // CheckBaseURL is http.ts checkBaseUrl.
 func CheckBaseURL(baseURL, what string) error {
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Scheme == "" || u.Host == "" && u.Scheme != "http" && u.Scheme != "https" {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return errors.New(what + ": \"" + baseURL + "\" is not a web address.")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
@@ -160,9 +162,12 @@ func (c *Client) Request(ctx context.Context, method, path string, o Options) (R
 		return Reply{}, &TimeoutError{What: c.What} // timed out, or the connection was cut after the request left: it may have happened
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
 	if err != nil {
 		return Reply{}, &TimeoutError{What: c.What} // the reply broke off half way
+	}
+	if len(raw) > maxRespBytes {
+		return Reply{}, errors.New(c.What + ": response body exceeded " + strconv.Itoa(maxRespBytes) + " bytes.")
 	}
 	text := string(raw)
 	var parsed any

@@ -167,6 +167,8 @@ func notWordRune(rest string) bool {
 	return true
 }
 
+var messageLeadRe = regexp.MustCompile(`(?i)^[` + jsSpace + `:,;.\-–—]*(?:that|ki|कि|को|ko)?[` + jsSpace + `:,;.\-–—]*`)
+
 // messageWords is the "words" of a message are not needed by a shop with no customers, so only whether the message names one is read (a message with no words asks "what should I tell them?").
 func messageWords(text, ref string) (string, bool) {
 	i := strings.Index(strings.ToLower(text), ref)
@@ -187,7 +189,7 @@ func messageWords(text, ref string) (string, bool) {
 	} else if !msg.Test(before) {
 		return "", false
 	}
-	after = regexp.MustCompile(`(?i)^[`+jsSpace+`:,;.\-–—]*(?:that|ki|कि|को|ko)?[`+jsSpace+`:,;.\-–—]*`).ReplaceAllString(after, "")
+	after = messageLeadRe.ReplaceAllString(after, "")
 	after = strings.TrimFunc(after, func(r rune) bool { return isSpaceRune(r) })
 	if len([]rune(after)) >= 2 {
 		rs := []rune(after)

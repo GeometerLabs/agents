@@ -358,6 +358,13 @@ func (w *refundDeskWorld) Apply(_, choice string) geoadapter.StepResult {
 		} else {
 			detail = fmt.Sprintf("webhook execute succeeded status=%s replayed=%v", res.Status, res.Replayed)
 		}
+
+	default:
+		return geoadapter.StepResult{
+			Observations: []geoadapter.ObservationSpec{
+				geoadapter.Violation("unknown_choice", fmt.Sprintf("unknown refund-desk choice %q", choice), map[string]geocontracts.Value{"choice": geocontracts.ValStr(choice)}),
+			},
+		}
 	}
 
 	w.gw.mu.Lock()

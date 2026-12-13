@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -108,18 +109,25 @@ type HTTPGuard struct {
 	Client  *http.Client
 }
 
+var defaultHTTPGuardClient = &http.Client{Timeout: 5 * time.Second}
+
+const maxGuardRefundRespBytes = 1 << 20 // 1 MiB
+
 func (g *HTTPGuard) CheckRefund(ctx context.Context, jobID, paymentID string, amountPaise int64, requestedBy string) (GuardDecision, error) {
 	c := g.Client
 	if c == nil {
-		c = &http.Client{Timeout: 5 * time.Second}
+		c = defaultHTTPGuardClient
 	}
 	payload := map[string]any{
 		"amount":  amountPaise,
 		"receipt": fmt.Sprintf("refund:%s:%s:%d", jobID, paymentID, amountPaise),
 	}
-	raw, _ := json.Marshal(payload)
-	url := strings.TrimRight(g.BaseURL, "/") + "/v1/payments/" + paymentID + "/refund"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return GuardDecision{}, err
+	}
+	endpoint := strings.TrimRight(g.BaseURL, "/") + "/v1/payments/" + url.PathEscape(paymentID) + "/refund"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return GuardDecision{}, err
 	}
@@ -131,9 +139,19 @@ func (g *HTTPGuard) CheckRefund(ctx context.Context, jobID, paymentID string, am
 		return GuardDecision{}, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxGuardRefundRespBytes+1))
+	if err != nil {
+		return GuardDecision{}, fmt.Errorf("read guard refund response: %w", err)
+	}
+	if len(respBody) > maxGuardRefundRespBytes {
+		return GuardDecision{}, fmt.Errorf("guard refund response exceeded %d bytes", maxGuardRefundRespBytes)
+	}
 	var parsed map[string]any
-	_ = json.Unmarshal(respBody, &parsed)
+	if len(bytes.TrimSpace(respBody)) > 0 {
+		if err := json.Unmarshal(respBody, &parsed); err != nil && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusAccepted) {
+			return GuardDecision{}, fmt.Errorf("decode guard refund response: %w", err)
+		}
+	}
 	reason, _ := parsed["reason"].(string)
 	code, _ := parsed["approvalCode"].(string)
 	switch resp.StatusCode {

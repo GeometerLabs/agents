@@ -9,14 +9,14 @@ package bookings
 // until a step uses one; then it is typed (the owner-marked ledger, the own booking list, the channel) and written back field for field. The ai and assistant members are the shared runtime's (Snap.AI, Snap.A); this state only says where they go.
 
 import (
-	"github.com/GeometerLabs/agents/go/internal/calendar"
-	"github.com/GeometerLabs/agents/go/internal/payments"
-	"github.com/GeometerLabs/agents/go/internal/payments/ownermarked"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/GeometerLabs/agents/go/internal/calendar"
+	"github.com/GeometerLabs/agents/go/internal/payments"
+	"github.com/GeometerLabs/agents/go/internal/payments/ownermarked"
 	"github.com/GeometerLabs/agents/go/internal/runtime"
 )
 

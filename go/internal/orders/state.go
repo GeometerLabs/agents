@@ -300,6 +300,8 @@ func otherPending(kind string, v any) *payments.OtherPending {
 
 // ---- JSON as JavaScript writes it -----------------------------------------------------------------------------------------------------------------------------------------
 
+var jsLineSepUnescaper = strings.NewReplacer(`\u2028`, "\u2028", `\u2029`, "\u2029")
+
 // jsonOf is JSON.stringify of a Go value: encoding/json without HTML escaping, and U+2028 and U+2029 written as themselves (Go escapes both; JavaScript neither).
 func jsonOf(v any) json.RawMessage {
 	var b bytes.Buffer
@@ -310,7 +312,7 @@ func jsonOf(v any) json.RawMessage {
 	}
 	out := bytes.TrimRight(b.Bytes(), "\n")
 	if bytes.Contains(out, []byte(`\u202`)) {
-		out = []byte(strings.NewReplacer(` `, " ", ` `, " ").Replace(string(out)))
+		out = []byte(jsLineSepUnescaper.Replace(string(out)))
 	}
 	return json.RawMessage(out)
 }

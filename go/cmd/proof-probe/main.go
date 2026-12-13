@@ -26,11 +26,30 @@ const (
 	defaultDNSTimeoutMs  = 5000
 	defaultHTTPTimeoutMs = 30000
 	defaultRawTimeoutMs  = 8000
-	maxHTTPBodyBytes     = 1 << 20 // 1 MiB
-	maxRawRespBytes      = 64 << 10
+	maxStdinBytes        = 4 << 20  // 4 MiB cap on JSON request payloads read from stdin
+	maxHTTPBodyBytes     = 1 << 20  // 1 MiB cap on HTTP response bodies
+	maxRawRespBytes      = 64 << 10 // 64 KiB strict cap on raw TCP response reads
+	maxHexEnvFileBytes   = 4096     // 4 KiB cap when inspecting a 64-hex secret file
+	maxBatchCount        = 1000     // upper bound on http-batch sequential calls
 )
 
 var hex64Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// decodeStdin decodes a single JSON request payload from stdin with a strict byte cap.
+func decodeStdin(stdin io.Reader, dst any) error {
+	return json.NewDecoder(io.LimitReader(stdin, maxStdinBytes)).Decode(dst)
+}
+
+// newHTTPClient returns an HTTP client with the given timeout that does not follow redirects
+// automatically, so probes observe exact 3xx responses from Guards and upstreams.
+func newHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -201,9 +220,10 @@ type httpResp struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// runHTTP executes a single HTTP request specified as JSON on stdin and writes the JSON response to stdout.
 func runHTTP(stdin io.Reader, stdout, stderr io.Writer) int {
 	var req httpReq
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	if err := decodeStdin(stdin, &req); err != nil {
 		fmt.Fprintf(stderr, "invalid http request JSON: %v\n", err)
 		return 2
 	}
@@ -211,11 +231,12 @@ func runHTTP(stdin io.Reader, stdout, stderr io.Writer) int {
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeoutMs * time.Millisecond
 	}
-	client := &http.Client{Timeout: timeout}
+	client := newHTTPClient(timeout)
 	resp := doHTTP(client, req, timeout)
 	return writeJSON(stdout, stderr, resp)
 }
 
+// doHTTP performs one bounded HTTP request without following redirects and captures status, body, or error.
 func doHTTP(client *http.Client, req httpReq, timeout time.Duration) httpResp {
 	method := req.Method
 	if method == "" {
@@ -255,21 +276,22 @@ type batchReq struct {
 	TimeoutMs int               `json:"timeout_ms,omitempty"`
 }
 
+// runHTTPBatch executes up to maxBatchCount sequential HTTP requests specified as JSON on stdin.
 func runHTTPBatch(stdin io.Reader, stdout, stderr io.Writer) int {
 	var req batchReq
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	if err := decodeStdin(stdin, &req); err != nil {
 		fmt.Fprintf(stderr, "invalid http-batch request JSON: %v\n", err)
 		return 2
 	}
-	if req.Count < 0 {
-		fmt.Fprintln(stderr, "invalid count")
+	if req.Count < 0 || req.Count > maxBatchCount {
+		fmt.Fprintf(stderr, "invalid count %d (must be 0..%d)\n", req.Count, maxBatchCount)
 		return 2
 	}
 	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = defaultHTTPTimeoutMs * time.Millisecond
 	}
-	client := &http.Client{Timeout: timeout}
+	client := newHTTPClient(timeout)
 	single := httpReq{
 		Method:    req.Method,
 		URL:       req.URL,
@@ -303,9 +325,10 @@ type loadResp struct {
 	Other       int `json:"other"`
 }
 
+// runLoad sends repeated HTTP requests for duration_ms at interval_ms spacing and reports outcome tallies.
 func runLoad(stdin io.Reader, stdout, stderr io.Writer) int {
 	var req loadReq
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	if err := decodeStdin(stdin, &req); err != nil {
 		fmt.Fprintf(stderr, "invalid load request JSON: %v\n", err)
 		return 2
 	}
@@ -326,7 +349,7 @@ func runLoad(stdin io.Reader, stdout, stderr io.Writer) int {
 		interval = 0
 	}
 	duration := time.Duration(req.DurationMs) * time.Millisecond
-	client := &http.Client{Timeout: reqTimeout}
+	client := newHTTPClient(reqTimeout)
 
 	var counts loadResp
 	start := time.Now()
@@ -366,8 +389,16 @@ func runLoad(stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			counts.Other++
 		}
-		if interval > 0 && time.Since(start) < duration {
-			time.Sleep(interval)
+		if interval > 0 {
+			rem := duration - time.Since(start)
+			if rem <= 0 {
+				break
+			}
+			if rem < interval {
+				time.Sleep(rem)
+			} else {
+				time.Sleep(interval)
+			}
 		}
 	}
 	return writeJSON(stdout, stderr, counts)
@@ -385,10 +416,15 @@ type rawResp struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// runRaw sends a raw TCP payload (e.g. an absolute-form HTTP request) and returns up to maxRawRespBytes of the reply.
 func runRaw(stdin io.Reader, stdout, stderr io.Writer) int {
 	var req rawReq
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	if err := decodeStdin(stdin, &req); err != nil {
 		fmt.Fprintf(stderr, "invalid raw request JSON: %v\n", err)
+		return 2
+	}
+	if req.Port < 1 || req.Port > 65535 {
+		fmt.Fprintf(stderr, "invalid port %d (must be 1..65535)\n", req.Port)
 		return 2
 	}
 	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
@@ -401,18 +437,35 @@ func runRaw(stdin io.Reader, stdout, stderr io.Writer) int {
 		return writeJSON(stdout, stderr, rawResp{Error: classifyNetError(err, true)})
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return writeJSON(stdout, stderr, rawResp{Error: classifyNetError(err, true)})
+	}
 	// Write without half-closing: a half-close before the answer can end the exchange early.
 	if _, err := conn.Write([]byte(req.Request)); err != nil {
 		return writeJSON(stdout, stderr, rawResp{Error: classifyNetError(err, true)})
 	}
 	var buf bytes.Buffer
 	tmp := make([]byte, 4096)
+	foundHeaderEnd := false
 	for buf.Len() < maxRawRespBytes {
-		n, rerr := conn.Read(tmp)
+		want := len(tmp)
+		if rem := maxRawRespBytes - buf.Len(); rem < want {
+			want = rem
+		}
+		n, rerr := conn.Read(tmp[:want])
 		if n > 0 {
+			prevLen := buf.Len()
 			buf.Write(tmp[:n])
-			if bytes.Contains(buf.Bytes(), []byte("\r\n\r\n")) && buf.Len() > 400 {
+			if !foundHeaderEnd {
+				scanFrom := prevLen - 3
+				if scanFrom < 0 {
+					scanFrom = 0
+				}
+				if bytes.Contains(buf.Bytes()[scanFrom:], []byte("\r\n\r\n")) {
+					foundHeaderEnd = true
+				}
+			}
+			if foundHeaderEnd && buf.Len() > 400 {
 				break
 			}
 		}
@@ -441,9 +494,11 @@ type inspectResp struct {
 	ReadErr  string          `json:"read_err,omitempty"`
 }
 
+// runInspect reports container UID, path existence, and whether the file referenced by
+// hex64_env_file holds a 64-hex-character key (without ever printing secret contents).
 func runInspect(stdin io.Reader, stdout, stderr io.Writer) int {
 	var req inspectReq
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+	if err := decodeStdin(stdin, &req); err != nil {
 		fmt.Fprintf(stderr, "invalid inspect request JSON: %v\n", err)
 		return 2
 	}
@@ -461,11 +516,17 @@ func runInspect(stdin io.Reader, stdout, stderr io.Writer) int {
 		if path == "" {
 			out.ReadErr = "env var empty"
 		} else {
-			data, err := os.ReadFile(path)
+			f, err := os.Open(path)
 			if err != nil {
 				out.ReadErr = err.Error()
 			} else {
-				readable = hex64Re.MatchString(strings.TrimSpace(string(data)))
+				data, rerr := io.ReadAll(io.LimitReader(f, maxHexEnvFileBytes))
+				_ = f.Close()
+				if rerr != nil {
+					out.ReadErr = rerr.Error()
+				} else {
+					readable = hex64Re.MatchString(strings.TrimSpace(string(data)))
+				}
 			}
 		}
 		out.Readable = &readable

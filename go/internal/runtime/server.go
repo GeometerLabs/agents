@@ -161,6 +161,9 @@ func Listen(rt *Runtime, token string, channelToken string, host string, port in
 
 // Close stops listening and waits for the requests in hand.
 func (s *Server) Close() {
+	if s.http == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if s.http.Shutdown(ctx) != nil {
@@ -285,6 +288,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+var fingerprintRe = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
 func (s *Server) feedNotice(w http.ResponseWriter, r *http.Request) error {
 	if !authorised(r, &s.token) {
 		unauthorised(w)
@@ -316,8 +321,9 @@ func (s *Server) feedNotice(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return nil
 	}
-	fp, _ := body.(map[string]any)["fingerprint"].(string)
-	if !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(fp) {
+	obj, _ := body.(map[string]any)
+	fp, _ := obj["fingerprint"].(string)
+	if !fingerprintRe.MatchString(fp) {
 		send(w, 400, errBody("fingerprint is the one the notice came with."))
 		return nil
 	}

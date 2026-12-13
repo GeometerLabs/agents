@@ -9,7 +9,6 @@ package orders
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/GeometerLabs/agents/go/internal/reportwire"
 	"math"
 	"strconv"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/GeometerLabs/agents/go/internal/guard"
 	"github.com/GeometerLabs/agents/go/internal/messaging"
 	"github.com/GeometerLabs/agents/go/internal/payments"
+	"github.com/GeometerLabs/agents/go/internal/reportwire"
 	"github.com/GeometerLabs/agents/go/internal/runtime"
 	"github.com/GeometerLabs/agents/go/internal/zone"
 )

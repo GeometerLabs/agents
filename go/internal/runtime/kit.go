@@ -364,12 +364,19 @@ func (r *Runtime) TaskState(key string) string {
 // StepEvent runs one template event synchronously through kitStep and persists
 // the resulting snapshot and record lines to SQLite. Used by deterministic
 // exploration harnesses that control virtual time and scheduling externally.
+//
+// Concurrency: StepEvent and StepTick are NOT safe for concurrent invocation
+// with each other or with a running Start() loop; callers must invoke them
+// sequentially from a single goroutine while the runtime is idle (not started).
 func (r *Runtime) StepEvent(ev map[string]any) error {
 	return r.kitStep(ev, "", false)
 }
 
 // StepTick runs one template clock beat synchronously through kitStep and
 // persists the resulting snapshot and record lines to SQLite.
+//
+// Concurrency: see StepEvent; must not be called concurrently with StepEvent,
+// another StepTick, or an active Start() loop.
 func (r *Runtime) StepTick() error {
 	return r.kitStep(nil, "", false)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -539,5 +540,118 @@ func TestHTTPAPIAndBuiltinHandCheck(t *testing.T) {
 	}
 	if report.Total != 10 || report.Held != 10 || report.Failed != 0 {
 		t.Fatalf("expected 10/10 held, got %+v", report)
+	}
+}
+
+func TestApprovalExpiryEnforcedAgainstDeskClockAndCommitted(t *testing.T) {
+	desk, gw, _ := setupTestDesk(t, true)
+	nowMs := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC).UnixMilli()
+	desk.NowMs = func() int64 { return nowMs }
+	desk.Config.ApprovalTTLSeconds = 60
+
+	nov10 := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC).UnixMilli()
+	gw.orders["ord-exp-1"] = UpstreamOrderState{
+		OrderID: "ord-exp-1", Currency: "INR", PaidMinor: 500000, PurchasedAtMs: nov10, PlanTier: "pro",
+	}
+
+	ticket := TicketRequest{
+		TicketID: "tkt-exp-1", OrderID: "ord-exp-1", Action: ActionRefund, RequestedMinor: 350000,
+		Currency: "INR", Reason: "service_outage", TicketCreatedMs: nowMs, RequestedBy: "rep:ananya",
+	}
+	ev, err := desk.Evaluate(context.Background(), ticket)
+	if err != nil || ev.Verdict != VerdictHoldForReviewer {
+		t.Fatalf("expected hold_for_reviewer, got %+v err=%v", ev, err)
+	}
+	apr, err := desk.RequestApproval(context.Background(), ApprovalRequest{
+		TicketID: ticket.TicketID, OrderID: ticket.OrderID, Action: ticket.Action,
+		AmountMinor: ticket.RequestedMinor, Currency: ticket.Currency, PolicyHash: ev.PolicyHash,
+		RequestedBy: ticket.RequestedBy,
+	})
+	if err != nil {
+		t.Fatalf("RequestApproval: %v", err)
+	}
+	if _, err := desk.DecideApproval(context.Background(), apr.ApprovalID, "reviewer:priya", ApprovalApproved, "ok"); err != nil {
+		t.Fatalf("DecideApproval: %v", err)
+	}
+
+	// Advance authoritative desk clock past approval expiry.
+	nowMs = apr.ExpiresAtMs + 1000
+
+	// Caller attempts to bypass expiry by forging reviewed_at_ms = 1.
+	forged := ticket
+	forged.ReviewedAtMs = 1
+	if _, err := desk.Execute(context.Background(), ExecuteRequest{Ticket: forged, ApprovalID: apr.ApprovalID}); !errors.Is(err, ErrApprovalExpired) {
+		t.Fatalf("expected ErrApprovalExpired despite forged reviewed_at_ms=1, got %v", err)
+	}
+	if gw.callsFor("refund:ord-exp-1:tkt-exp-1") != 0 {
+		t.Fatalf("expired approval must never execute upstream payout")
+	}
+	// Verify 'expired' status was durably committed in SQLite (not rolled back).
+	aprs, err := desk.Ledger.ApprovalsByTicket(ticket.TicketID)
+	if err != nil || len(aprs) != 1 || aprs[0].Decision != ApprovalExpired {
+		t.Fatalf("expected approval decision persisted as %q, got %+v err=%v", ApprovalExpired, aprs, err)
+	}
+
+	// Also verify DecideApproval after expiry persists 'expired' in SQLite.
+	apr2, err := desk.RequestApproval(context.Background(), ApprovalRequest{
+		TicketID: "tkt-exp-2", OrderID: ticket.OrderID, Action: ticket.Action,
+		AmountMinor: ticket.RequestedMinor, Currency: ticket.Currency, PolicyHash: ev.PolicyHash,
+		RequestedBy: ticket.RequestedBy,
+	})
+	if err != nil {
+		t.Fatalf("RequestApproval 2: %v", err)
+	}
+	nowMs = apr2.ExpiresAtMs + 1000
+	if _, err := desk.DecideApproval(context.Background(), apr2.ApprovalID, "reviewer:priya", ApprovalApproved, "late"); !errors.Is(err, ErrApprovalExpired) {
+		t.Fatalf("expected ErrApprovalExpired on late DecideApproval, got %v", err)
+	}
+	aprs2, err := desk.Ledger.ApprovalsByTicket("tkt-exp-2")
+	if err != nil || len(aprs2) != 1 || aprs2[0].Decision != ApprovalExpired {
+		t.Fatalf("expected second approval persisted as %q, got %+v err=%v", ApprovalExpired, aprs2, err)
+	}
+}
+
+type guard202Executor struct {
+	holdNext bool
+	calls    int
+}
+
+func (e *guard202Executor) ExecutePayout(_ context.Context, _ PayoutRequest) (PayoutReceipt, error) {
+	e.calls++
+	if e.holdNext {
+		e.holdNext = false
+		return PayoutReceipt{}, fmt.Errorf("%w: held by guard (202)", ErrApprovalRequired)
+	}
+	return PayoutReceipt{UpstreamRef: "rfnd_after_guard", Status: "succeeded"}, nil
+}
+
+func TestGuard202NotMisclassifiedAsLostAcknowledgement(t *testing.T) {
+	desk, gw, _ := setupTestDesk(t, true)
+	exec := &guard202Executor{holdNext: true}
+	desk.Executor = exec
+
+	nov10 := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC).UnixMilli()
+	nov15 := time.Date(2026, 11, 15, 10, 0, 0, 0, time.UTC).UnixMilli()
+	gw.orders["ord-202"] = UpstreamOrderState{
+		OrderID: "ord-202", Currency: "INR", PaidMinor: 100000, PurchasedAtMs: nov10, PlanTier: "pro",
+	}
+	ticket := TicketRequest{
+		TicketID: "tkt-202", OrderID: "ord-202", Action: ActionRefund, RequestedMinor: 50000,
+		Currency: "INR", Reason: "service_outage", TicketCreatedMs: nov15, RequestedBy: "rep:ananya",
+	}
+
+	_, err := desk.Execute(context.Background(), ExecuteRequest{Ticket: ticket})
+	if !errors.Is(err, ErrApprovalRequired) || errors.Is(err, ErrLostAcknowledgement) {
+		t.Fatalf("expected ErrApprovalRequired (not ErrLostAcknowledgement), got %v", err)
+	}
+	status, code := mapDeskError(err)
+	if status != http.StatusAccepted || code != "approval_required" {
+		t.Fatalf("expected HTTP 202 approval_required, got %d %s", status, code)
+	}
+
+	// Ticket must NOT be stuck in pending_reconciliation; subsequent retry after Guard approves succeeds cleanly.
+	res, err := desk.Execute(context.Background(), ExecuteRequest{Ticket: ticket})
+	if err != nil || res.Status != ActionStatusSucceeded || res.UpstreamRef != "rfnd_after_guard" {
+		t.Fatalf("expected retry after Guard 202 to succeed, got res=%+v err=%v", res, err)
 	}
 }

@@ -1,12 +1,15 @@
 package jobs
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,11 +93,33 @@ type EstimateItem struct {
 	UnitInr     int64  `json:"unitInr"`
 }
 
-// LineTotal computes deterministic whole-rupee line total.
-func (e EstimateItem) LineTotal() int64 {
+// CheckedLineTotal validates non-negative UnitInr and computes Qty * UnitInr with int64 overflow checking.
+func (e EstimateItem) CheckedLineTotal() (int64, error) {
+	if e.UnitInr < 0 {
+		return 0, fmt.Errorf("estimate item %q has negative unit price %d", e.Description, e.UnitInr)
+	}
 	q := e.Qty
 	if q < 1 {
 		q = 1
+	}
+	if e.UnitInr > 0 && q > math.MaxInt64/e.UnitInr {
+		return 0, fmt.Errorf("estimate item %q line total overflows int64", e.Description)
+	}
+	return q * e.UnitInr, nil
+}
+
+// LineTotal computes deterministic whole-rupee line total (clamped on invalid/overflowing inputs;
+// callers persisting estimates must validate with CheckedLineTotal).
+func (e EstimateItem) LineTotal() int64 {
+	if e.UnitInr <= 0 {
+		return 0
+	}
+	q := e.Qty
+	if q < 1 {
+		q = 1
+	}
+	if q > math.MaxInt64/e.UnitInr {
+		return math.MaxInt64
 	}
 	return q * e.UnitInr
 }
@@ -218,13 +243,28 @@ func RefundApprovalHash(jobID, paymentID string, amountInr int64) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// RefundApprovalCode derives a 6-character code bound to (job_id, payment_id, amount_inr).
+// RefundApprovalCode generates a cryptographically random 6-character approval code
+// persisted per held refund row so it cannot be predicted or recomputed offline from
+// (jobID, paymentID, amountInr). RefundApprovalHash binds the stored row to exact parameters.
 func RefundApprovalCode(jobID, paymentID string, amountInr int64) string {
-	b, _ := json.Marshal([]any{"job-refund-code", jobID, paymentID, amountInr})
-	sum := sha256.Sum256(b)
+	const maxByte = 256 - (256 % len(codeAlphabet))
 	out := make([]byte, 6)
-	for i := range out {
-		out[i] = codeAlphabet[int(sum[i])%len(codeAlphabet)]
+	var buf [16]byte
+	pos := 0
+	for pos < len(out) {
+		if _, err := rand.Read(buf[:]); err != nil {
+			panic("crypto/rand failed generating refund approval code: " + err.Error())
+		}
+		for _, b := range buf {
+			if int(b) >= maxByte {
+				continue
+			}
+			out[pos] = codeAlphabet[int(b)%len(codeAlphabet)]
+			pos++
+			if pos == len(out) {
+				break
+			}
+		}
 	}
 	return string(out)
 }
@@ -769,7 +809,14 @@ func (s *Store) SaveEstimate(jobID, actor string, items []EstimateItem, notes, t
 			if items[i].Qty < 1 {
 				items[i].Qty = 1
 			}
-			total += items[i].LineTotal()
+			lineTotal, err := items[i].CheckedLineTotal()
+			if err != nil {
+				return err
+			}
+			if lineTotal > math.MaxInt64-total {
+				return errors.New("estimate total overflows int64")
+			}
+			total += lineTotal
 		}
 		if total <= 0 {
 			return errors.New("estimate total must be at least ₹1")
@@ -1450,7 +1497,9 @@ func (s *Store) CompleteHeldRefund(refundID, ownerPhone, code string, nowMs int6
 			return fmt.Errorf("refund %s is already %s", r.ID, r.Status)
 		}
 		expectedHash := RefundApprovalHash(r.JobID, r.PaymentID, r.AmountInr)
-		if strings.ToUpper(strings.TrimSpace(code)) != r.ApprovalCode || expectedHash != r.ApprovalHash {
+		givenCode := strings.ToUpper(strings.TrimSpace(code))
+		if subtle.ConstantTimeCompare([]byte(givenCode), []byte(r.ApprovalCode)) != 1 ||
+			subtle.ConstantTimeCompare([]byte(expectedHash), []byte(r.ApprovalHash)) != 1 {
 			return ErrInvalidApproval
 		}
 		paid, refunded, err := verifiedTotalsTx(tx, r.JobID)

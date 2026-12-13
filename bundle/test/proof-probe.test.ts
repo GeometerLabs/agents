@@ -49,7 +49,9 @@ test("buildProofProbe uses host go fast path with static Linux flags and 0755 pe
       calls.push({ cmd, args, env: o?.env, cwd: o?.cwd });
       if (cmd === "docker" && args[0] === "info") return { code: 0, out: "aarch64\n", err: "" };
       if (cmd === "go" && args[0] === "build") {
-        writeFileSync(outFile, "#!/bin/sh\n", { mode: 0o644 });
+        const target = args[args.indexOf("-o") + 1];
+        assert.notEqual(target, outFile, "builds to temp file before atomic rename");
+        writeFileSync(target, "#!/bin/sh\n", { mode: 0o644 });
         return { code: 0, out: "", err: "" };
       }
       return { code: 1, out: "", err: "unexpected" };
@@ -80,7 +82,11 @@ test("buildProofProbe falls back to the pinned Docker Go builder when host go is
       if (cmd === "docker" && args[0] === "info") return { code: 0, out: "x86_64\n", err: "" };
       if (cmd === "go") return { code: 127, out: "", err: "go: command not found" };
       if (cmd === "docker" && args[0] === "run") {
-        writeFileSync(outFile, "elf-binary");
+        const containerOut = args[args.indexOf("-o") + 1];
+        assert.ok(containerOut.startsWith("/out/"), "writes inside /out mount");
+        const hostTarget = join(dir, containerOut.slice("/out/".length));
+        assert.notEqual(hostTarget, outFile, "builds to temp file before atomic rename");
+        writeFileSync(hostTarget, "elf-binary");
         return { code: 0, out: "", err: "" };
       }
       return { code: 1, out: "", err: "unexpected" };
@@ -165,7 +171,10 @@ test("HTTP, raw TCP, inspect, and load helpers format outputs and surface probe 
   const failingExec: ServiceExec = () => ({ code: 127, out: "", err: "not found" });
   const h = probeHttp(failingExec, "rt-glow-salon", { url: "http://g-model:8080/v1/chat/completions" });
   assert.match(h.error ?? "", /^DID-NOT-RUN/u);
-  assert.deepEqual(probeHttpBatch(failingExec, "rt-glow-salon", { count: 2, url: "http://x" }), []);
+  const batchErr = probeHttpBatch(failingExec, "rt-glow-salon", { count: 2, url: "http://x" });
+  assert.equal(batchErr.length, 1);
+  assert.equal(batchErr[0].status, 0);
+  assert.match(batchErr[0].error ?? "", /^DID-NOT-RUN/u);
   assert.match(probeRawTcp(failingExec, "rt-glow-salon", { host: "x", port: 80, request: "GET / HTTP/1.1\r\n\r\n" }), /^DID-NOT-RUN/u);
   assert.match(probeInspect(failingExec, "rt-glow-salon", { exists: ["/var/run/docker.sock"] }).error ?? "", /^DID-NOT-RUN/u);
 });

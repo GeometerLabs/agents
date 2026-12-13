@@ -175,6 +175,17 @@ func (a *Agent) reconcileMarks(o *Order) (markOutcome, error) {
 		a.tellOwner(o, o.Customer, "owner_upi_part", sayOpts{markedInr: rupeesOf(total), leftInr: rupeesOf(advance - total), upiCode: codeOf(r.Code), offer: a.receivedButtons(r, advance-total)})
 		return markPart, nil
 	}
+	if o.HoldExpiresAt != nil && *o.HoldExpiresAt <= a.now() {
+		// The hold already elapsed before onTick transitioned o to Expired: another
+		// buyer may have claimed the stock (HoldsStock returns false once HoldExpiresAt <= now).
+		av := a.availability(o)
+		if av.blocked != "" {
+			a.log(o, o.Customer, "check_order", "blocked", map[string]any{"late": true}, logMore{decisions: av.decisions, notes: "the advance was marked after the hold ended and the cut-off, stock or day's limit no longer allows it"})
+			_ = o.MoveTo(Expired)
+			a.lateMark(o, last, total)
+			return markLate, nil
+		}
+	}
 	o.AdvancePaymentID = last.ID
 	if total > advance {
 		a.oweBack(o, last.ID, total-advance, "marked received beyond the advance", oweOpts{customer: "upi_extra_refund_owed"})

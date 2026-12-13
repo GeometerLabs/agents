@@ -47,7 +47,10 @@ func (c *HTTPBillingClient) LookupOrder(ctx context.Context, orderID, ticketID s
 		return UpstreamOrderState{}, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return UpstreamOrderState{}, fmt.Errorf("%w: %v", ErrUpstreamUnavailable, err)
+	}
 	if resp.StatusCode == http.StatusNotFound {
 		return UpstreamOrderState{}, fmt.Errorf("%w: %s", ErrOrderNotFound, orderID)
 	}

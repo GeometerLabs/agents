@@ -615,3 +615,73 @@ func TestAuditLogAppendOnlyAndHTTPAdapters(t *testing.T) {
 		t.Fatalf("expected append-only refusal on DELETE, got %v", err)
 	}
 }
+
+type staticGuard struct{ decision GuardDecision }
+
+func (g staticGuard) CheckRefund(_ context.Context, _, _ string, _ int64, _ string) (GuardDecision, error) {
+	return g.decision, nil
+}
+
+func TestGuardUnknownDecisionFailsClosed(t *testing.T) {
+	ag, _, _, _ := setupTestAgent(t, repairSettingsJSON)
+	ctx := context.Background()
+
+	r, _ := ag.HandleInbound(ctx, InboundMessage{ID: "m-fc", From: "+919811111111", Text: "AC repair"})
+	if _, err := ag.RecordVerifiedPayment(ctx, "+919000000001", r.JobID, "visit_advance", "upi_owner_marked", "ref1", 300); err != nil {
+		t.Fatalf("RecordVerifiedPayment: %v", err)
+	}
+
+	for _, status := range []string{"", "unknown", "ALLOW"} {
+		ag.Guard = staticGuard{decision: GuardDecision{Status: status, Reason: "unexpected"}}
+		rr, err := ag.RequestVisitAdvanceRefund(ctx, "+919000000001", r.JobID, 100, "test")
+		if err == nil || rr != nil {
+			t.Fatalf("status=%q: expected fail-closed error, got rr=%+v err=%v", status, rr, err)
+		}
+	}
+	refs, err := ag.Store.RefundsForJob(r.JobID)
+	if err != nil || len(refs) != 0 {
+		t.Fatalf("expected 0 saved refunds after unknown Guard statuses, got %+v err=%v", refs, err)
+	}
+}
+
+func TestSaveEstimateRejectsNegativeAndOverflowAndRandomApprovalCode(t *testing.T) {
+	ag, _, _, _ := setupTestAgent(t, repairSettingsJSON)
+	ctx := context.Background()
+	r, _ := ag.HandleInbound(ctx, InboundMessage{ID: "m-ov", From: "+919811111112", Text: "AC repair"})
+
+	// Negative UnitInr rejected.
+	if _, err := ag.SubmitEstimate(ctx, "+919000000010", r.JobID, []EstimateItem{
+		{Description: "Credit", Qty: 1, UnitInr: -100},
+		{Description: "Service", Qty: 1, UnitInr: 600},
+	}, "", "", false); err == nil {
+		t.Fatal("expected error for negative UnitInr")
+	}
+
+	// Qty * UnitInr overflow rejected.
+	if _, err := ag.SubmitEstimate(ctx, "+919000000010", r.JobID, []EstimateItem{
+		{Description: "Huge", Qty: 1 << 40, UnitInr: 1 << 40},
+	}, "", "", false); err == nil {
+		t.Fatal("expected error for Qty * UnitInr overflow")
+	}
+
+	// Sum overflow rejected.
+	if _, err := ag.SubmitEstimate(ctx, "+919000000010", r.JobID, []EstimateItem{
+		{Description: "A", Qty: 1, UnitInr: 1 << 62},
+		{Description: "B", Qty: 1, UnitInr: 1 << 62},
+	}, "", "", false); err == nil {
+		t.Fatal("expected error for estimate total sum overflow")
+	}
+
+	// RefundApprovalCode uses CSPRNG (should not produce identical code across 10 calls for identical inputs).
+	seen := map[string]bool{}
+	for i := 0; i < 10; i++ {
+		c := RefundApprovalCode("j-1", "pay-1", 500)
+		if len(c) != 6 {
+			t.Fatalf("expected 6-char code, got %q", c)
+		}
+		seen[c] = true
+	}
+	if len(seen) < 2 {
+		t.Fatalf("expected CSPRNG RefundApprovalCode to vary across calls, got %v", seen)
+	}
+}

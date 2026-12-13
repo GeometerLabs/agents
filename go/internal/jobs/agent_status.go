@@ -314,7 +314,7 @@ func (a *Agent) RequestVisitAdvanceRefund(ctx context.Context, actorPhone, jobID
 		})
 		return rr, nil
 
-	default:
+	case "allow":
 		rr, err := a.Store.SaveRefund(jobID, paymentID, "completed", actorPhone, reason, amountInr, a.Now())
 		if err != nil {
 			return nil, err
@@ -329,6 +329,12 @@ func (a *Agent) RequestVisitAdvanceRefund(ctx context.Context, actorPhone, jobID
 			CreatedAtMs:    a.Now(),
 		})
 		return rr, nil
+
+	default:
+		_ = a.Store.AppendAudit(a.Now(), jobID, actorPhone, "refund_request", "refused_by_guard", "guard-refund-bound", map[string]any{
+			"amountInr": amountInr, "status": decision.Status, "reason": decision.Reason,
+		})
+		return nil, fmt.Errorf("guard returned unknown refund decision %q (fail-closed): %s", decision.Status, decision.Reason)
 	}
 }
 
