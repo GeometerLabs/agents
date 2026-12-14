@@ -111,11 +111,52 @@ export interface OwnerOneTapItem {
 export interface OwnerInvoiceBatchItem { invoiceId: string; invoiceNo: string; buyerName: string; balanceInr: number; dueDate: string }
 export interface OwnerInvoicePendingBatch { batchId: string; date: string; totalInr: number; digest: string; invoices: OwnerInvoiceBatchItem[] }
 export interface OwnerInvoiceSendRow { case: string; batchId: string; invoiceId: string; invoiceNo: string; buyerName: string; balanceInr: number; dueDate: string; message: string; waUrl: string; tappedAtMs?: number; digest: string }
-export interface OwnerInvoiceRow { invoiceId: string; invoiceNo: string; buyerName: string; amountInr: number; balanceInr: number; dueDate: string; status: string; disputeReason?: string; optedOut?: boolean; remindersSent?: number; digest: string }
+export interface OwnerInvoiceRow {
+  invoiceId: string; invoiceNo: string; buyerName: string; amountInr: number; balanceInr: number; dueDate: string; status: string;
+  disputeReason?: string; optedOut?: boolean; remindersSent?: number; digest: string;
+  promisedDate?: string;
+  promisedNote?: string;
+  lastPayment?: { amountInr: number; via: string; atMs: number; remainingInr: number; paymentId: string };
+  receiptWaUrl?: string;
+}
+export interface OwnerBuyerStatement {
+  buyerKey: string;
+  buyerName: string;
+  openCount: number;
+  totalBilledInr: number;
+  totalPaidInr: number;
+  balanceInr: number;
+  openInvoiceNos: string[];
+  statementWaUrl: string;
+}
+export interface OwnerCashbookExpense {
+  id: string;
+  date: string;
+  amountInr: number;
+  via: string;
+  note: string;
+  atMs: number;
+}
+export interface OwnerCashbookView {
+  date: string;
+  cashInInr: number;
+  upiInInr: number;
+  bankInInr: number;
+  totalInInr: number;
+  cashOutInr: number;
+  upiOutInr: number;
+  totalOutInr: number;
+  netCashInr: number;
+  netTotalInr: number;
+  digest: string;
+  expenses: OwnerCashbookExpense[];
+}
 export interface OwnerInvoicesView {
   companyName: string; gstin?: string; deliveryMode: "manual" | "whatsapp"; prepareDigest: string;
   pendingBatch?: OwnerInvoicePendingBatch; sendQueue: OwnerInvoiceSendRow[]; invoices: OwnerInvoiceRow[];
   counts: { open: number; disputed: number; paid: number; totalOpenInr: number };
+  buyers?: OwnerBuyerStatement[];
+  cashbook?: OwnerCashbookView;
 }
 
 export interface OwnerView {

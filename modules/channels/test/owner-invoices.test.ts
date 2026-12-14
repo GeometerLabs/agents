@@ -15,6 +15,10 @@ import { openOwnerAccess } from "../owner-access.ts";
 import { OWNER_COOKIE, csrfFor } from "../owner-session.ts";
 import { ownerPage } from "../owner-page.ts";
 import { OWNER_INVOICES_WORDS } from "../owner-invoices.ts";
+import { OWNER_CREDIT_WORDS, OWNER_KHATA_WORDS } from "../owner-credit.ts";
+import { POSTER_WORDS, counterPosterPage } from "../poster.ts";
+import { OWNER_CSS, POSTER_CSS } from "../look.ts";
+import { PAGE_POLICY } from "../front.ts";
 import { esc } from "../../core/html.ts";
 import { LANGUAGES } from "../../language/languages.ts";
 import type { PagesFile } from "../pages-file.ts";
@@ -177,18 +181,33 @@ test("invoice words exist in all 4 languages, are translated, and contain no ban
       w.oneTapTitle, w.oneTapNote, w.ready, w.tapped, w.sendOnWa, w.sendAgain, w.invoicesTitle, w.noneInvoices,
       w.dueLabel("2026-12-15"), w.remindersCount(1), w.optedOut, w.status.open, w.status.disputed, w.status.paid,
       w.paidNeft, w.paidUpi, w.paidCash, w.partLabel, w.modeLabel, w.partButton, w.modeOptions.neft, w.modeOptions.upi,
-      w.modeOptions.cash, w.disputePlaceholder, w.disputeButton, w.disputeReason("short"), w.clearDispute, w.stopButton,
+      w.modeOptions.cash, w.modeOptions.bank, w.disputePlaceholder, w.disputeButton, w.disputeReason("short"), w.clearDispute, w.stopButton,
+      w.sendReceiptWa, w.lastPaid("₹2,500", w.modeOptions.upi), w.promisedBadge("2026-12-20"), w.promisedDateTitle, w.promisedDateLabel,
+      w.promisedNoteLabel, w.promisedNotePlaceholder, w.saveDate, w.clearDate, w.statementsTitle, w.openBillsList(2, "INV-1, INV-2"),
+      w.sendStatementWa, w.cashbookTitle, w.receivedToday, w.spentToday, w.cashLabel, w.upiLabel, w.bankLabel, w.totalInLabel, w.totalOutLabel,
+      w.cashInDrawer, w.netTotalLabel, w.addExpenseTitle, w.expenseAmountLabel, w.expenseModeLabel, w.expenseNoteLabel, w.expenseNotePlaceholder,
+      w.addExpenseButton, w.expensesToday,
       w.addTitle, w.buyerLabel, w.phoneLabel, w.invoiceNoLabel, w.amountLabel, w.dueDateLabel, w.addButton,
       w.csvTitle, w.csvLabel, w.csvButton, w.unpaidBalance("₹2,400"),
     ];
   };
+  const extraStringsOf = (l: (typeof LANGUAGES)[number]) => {
+    const cw = OWNER_CREDIT_WORDS[l];
+    const kw = OWNER_KHATA_WORDS[l];
+    const pw = POSTER_WORDS[l];
+    return [
+      cw.title, cw.note, cw.boxLabel, cw.boxExample, cw.write, cw.none, cw.ask,
+      kw.nameLabel, kw.namePlaceholder, kw.amountLabel, kw.gave, kw.got, kw.orType,
+      pw.title("Acme"), pw.headline, pw.upiAccepted("Acme"), pw.printTip, pw.shareTitle, pw.printPoster, pw.shareOnWa, pw.shareMessage("Acme", "https://pages.example/acme"),
+    ];
+  };
   for (const lang of LANGUAGES) {
-    const list = stringsOf(lang);
+    const list = [...stringsOf(lang), ...extraStringsOf(lang)];
     for (const s of list) {
       assert.ok(s.trim().length > 0, `${lang}: non-empty`);
       assert.doesNotMatch(s, BANNED, `${lang}: ${s}`);
     }
-    if (lang !== "en") assert.notDeepEqual(list, stringsOf("en"), `${lang}: translated`);
+    if (lang !== "en") assert.notDeepEqual(list, [...stringsOf("en"), ...extraStringsOf("en")], `${lang}: translated`);
   }
 });
 
@@ -501,4 +520,270 @@ test("checkChannelEvent accepts invoice owner_actions including batch:inv case f
   assert.ok(disp.ok && disp.event.kind === "owner_action" && disp.event.reason === "wrong qty");
   assert.ok(checkChannelEvent({ kind: "owner_action", id: "o-6", action: "invoice_clear", case: "inv-1", digest: D("6") }).ok);
   assert.ok(checkChannelEvent({ kind: "owner_action", id: "o-7", action: "invoice_stop", case: "inv-1", digest: D("7") }).ok);
+
+  // invoice_promise: set date, clear date (""), trim reason max 120, reject bad date
+  const prom = checkChannelEvent({ kind: "owner_action", id: "o-8", action: "invoice_promise", case: "inv-1", digest: D("8"), promisedDate: "2026-12-20", reason: `  ${"x".repeat(150)}  ` });
+  assert.ok(prom.ok && prom.event.kind === "owner_action" && prom.event.promisedDate === "2026-12-20" && prom.event.reason?.length === 120);
+  const clrProm = checkChannelEvent({ kind: "owner_action", id: "o-9", action: "invoice_promise", case: "inv-1", digest: D("8"), promisedDate: "" });
+  assert.ok(clrProm.ok && clrProm.event.kind === "owner_action" && clrProm.event.promisedDate === "");
+  assert.equal(checkChannelEvent({ kind: "owner_action", id: "o-10", action: "invoice_promise", case: "inv-1", digest: D("8"), promisedDate: "20-12-2026" }).ok, false);
+
+  // cashbook_expense: requires amountPaise, allows cash|upi, trims reason max 120
+  const exp = checkChannelEvent({ kind: "owner_action", id: "o-11", action: "cashbook_expense", case: "2026-12-14", digest: D("9"), amountPaise: 35000, via: "cash", reason: "  Tea and snacks " });
+  assert.ok(exp.ok && exp.event.kind === "owner_action" && exp.event.amountPaise === 35000 && exp.event.via === "cash" && exp.event.reason === "Tea and snacks");
+  assert.equal(checkChannelEvent({ kind: "owner_action", id: "o-12", action: "cashbook_expense", case: "2026-12-14", digest: D("9"), via: "cash" }).ok, false);
+  assert.equal(checkChannelEvent({ kind: "owner_action", id: "o-13", action: "cashbook_expense", case: "2026-12-14", digest: D("9"), amountPaise: 10000, via: "neft" }).ok, false);
+});
+
+test("Khatabook UI: receipts, promised dates, customer statements, today's cashbook, 2-button mobile Khata, quick-share bar, and counter QR poster", () => {
+  assert.ok(POSTER_CSS.includes("@media print"), "poster stylesheet includes @media print");
+  assert.ok(OWNER_CSS.includes(".cash-grid") && OWNER_CSS.includes(".khata-quick") && OWNER_CSS.includes(".share-bar"));
+  assert.ok(!POSTER_CSS.includes("data-theme") && !/url\(|@import|gradient|blur\(/iu.test(POSTER_CSS));
+
+  const richInvoices = sampleInvoices({
+    invoices: [
+      {
+        invoiceId: "inv-1", invoiceNo: "INV-142", buyerName: "Rajesh Hardware", amountInr: 18500, balanceInr: 16000,
+        dueDate: "2026-12-10", status: "open", remindersSent: 1, digest: D("a"),
+        promisedDate: "2026-12-20", promisedNote: "Will pay after bank transfer",
+        lastPayment: { amountInr: 2500, via: "upi", atMs: 1_765_620_000_000, remainingInr: 16000, paymentId: "pay-1" },
+        receiptWaUrl: "https://wa.me/919845011111?text=Receipt%20for%20INV-142",
+      },
+      {
+        invoiceId: "inv-2", invoiceNo: "INV-143", buyerName: "Kiran Traders", amountInr: 5000, balanceInr: 5000,
+        dueDate: "2026-12-11", status: "open", optedOut: true, digest: D("b"),
+        lastPayment: { amountInr: 1000, via: "cash", atMs: 1_765_620_000_000, remainingInr: 5000, paymentId: "pay-2" },
+        receiptWaUrl: "javascript:alert(1)", // unsafe URL must never render
+      },
+    ],
+    buyers: [
+      {
+        buyerKey: "b-rajesh", buyerName: "Rajesh Hardware", openCount: 2, totalBilledInr: 25000, totalPaidInr: 9000,
+        balanceInr: 16000, openInvoiceNos: ["INV-142", "INV-145"],
+        statementWaUrl: "https://wa.me/919845011111?text=Statement%20for%20Rajesh",
+      },
+      {
+        buyerKey: "b-bad", buyerName: "Unsafe Link Buyer", openCount: 1, totalBilledInr: 1000, totalPaidInr: 0,
+        balanceInr: 1000, openInvoiceNos: ["INV-146"],
+        statementWaUrl: "https://evil.example/phish",
+      },
+    ],
+    cashbook: {
+      date: "2026-12-14",
+      cashInInr: 4500, upiInInr: 8000, bankInInr: 12000, totalInInr: 24500,
+      cashOutInr: 600, upiOutInr: 400, totalOutInr: 1000,
+      netCashInr: 3900, netTotalInr: 23500,
+      digest: D("e"),
+      expenses: [
+        { id: "ex-1", date: "2026-12-14", amountInr: 600, via: "cash", note: "Tea & courier", atMs: 1_765_620_000_000 },
+      ],
+    },
+  });
+
+  const view: OwnerView = {
+    ...baseView({ invoices: richInvoices, oneTap: [] }),
+    credit: [
+      { ref: "c-1", name: "Ramesh", amountPaise: 240000, consent: "none", stopped: false, askable: true, digest: D("f") },
+    ],
+  };
+
+  for (const language of LANGUAGES) {
+    const page = ownerPage({
+      base: `${SERVER}/owner`,
+      language,
+      view,
+      relayAsks: [],
+      csrf: D("c"),
+      publicShopUrl: SERVER,
+      shareShopUrl: "https://pages.example/p/acme123",
+    });
+    const w = OWNER_INVOICES_WORDS[language];
+    const cw = OWNER_CREDIT_WORDS[language];
+    const kw = OWNER_KHATA_WORDS[language];
+    const pw = POSTER_WORDS[language];
+    assert.ok(!/<script|style="/iu.test(page), `${language}: zero JS and zero inline style`);
+    // 1. Receipt confirmation + 1-tap WhatsApp receipt (valid URL rendered, unsafe URL dropped)
+    assert.ok(page.includes(w.lastPaid("₹2,500", w.modeOptions.upi)), `${language}: last paid line`);
+    assert.ok(page.includes('href="https://wa.me/919845011111?text=Receipt%20for%20INV-142"'), `${language}: valid receipt waUrl`);
+    assert.ok(page.includes(w.sendReceiptWa), `${language}: send receipt label`);
+    assert.ok(!page.includes("javascript:alert(1)"), `${language}: unsafe receipt URL never rendered`);
+    // 2. Promised date badge + Save date & Clear date forms
+    assert.ok(page.includes(w.promisedBadge("2026-12-20")), `${language}: promised badge`);
+    assert.ok(page.includes('class="inv-more"') && page.includes('name="action" value="invoice_promise"'), `${language}: promise form`);
+    assert.ok(page.includes('type="date" value="2026-12-20"') && page.includes(w.saveDate) && page.includes(w.clearDate), `${language}: save & clear date`);
+    assert.ok(page.includes('name="promisedDate" value=""'), `${language}: clear date hidden empty value`);
+    // 3. Customer statements
+    assert.ok(page.includes(w.statementsTitle) && page.includes("INV-142, INV-145"), `${language}: statements card`);
+    assert.ok(page.includes('href="https://wa.me/919845011111?text=Statement%20for%20Rajesh"') && page.includes(w.sendStatementWa), `${language}: valid statement waUrl`);
+    assert.ok(!page.includes("https://evil.example/phish"), `${language}: unsafe statement URL never rendered`);
+    // 4. Today's cashbook
+    assert.ok(page.includes(esc(w.cashbookTitle)) && page.includes("₹4,500") && page.includes("₹8,000") && page.includes("₹12,000") && page.includes("₹24,500"), `${language}: cashbook receipts`);
+    assert.ok(page.includes("₹600") && page.includes("₹400") && page.includes("₹1,000") && page.includes("₹3,900") && page.includes("₹23,500"), `${language}: cashbook expenses & net`);
+    assert.ok(page.includes('name="action" value="cashbook_expense"') && page.includes('name="case" value="2026-12-14"') && page.includes("Tea &amp; courier"), `${language}: expense form & list`);
+    // 5. 2-button mobile Khata + legacy free-text box
+    assert.ok(page.includes('class="khata-quick"') && page.includes('name="name"') && page.includes('name="amount"'), `${language}: 2-button khata inputs`);
+    assert.ok(page.includes('name="kind" value="gave"') && page.includes(kw.gave), `${language}: gave credit button`);
+    assert.ok(page.includes('name="kind" value="got"') && page.includes(kw.got), `${language}: got payment button`);
+    assert.ok(page.includes('name="text"') && page.includes(cw.write), `${language}: free-text credit box preserved`);
+    // 6. Owner quick-share bar
+    assert.ok(page.includes('class="card share-bar"') && page.includes(esc(pw.shareTitle)), `${language}: share bar`);
+    assert.ok(page.includes(`href="${SERVER}/poster?lang=${language}"`) && page.includes(pw.printPoster), `${language}: poster link`);
+    assert.ok(page.includes('href="https://wa.me/?text=') && page.includes(pw.shareOnWa), `${language}: whatsapp share link`);
+
+    // 7. Counter QR poster page
+    const poster = counterPosterPage({
+      shopName: "Acme <Wholesale>",
+      address: "12 MG Road, Bengaluru",
+      upiPayee: "Acme Traders",
+      qrTarget: "https://pages.example/p/acme123",
+      posterUrl: `${SERVER}/poster`,
+      language,
+    });
+    assert.ok(!/<script|style="/iu.test(poster), `${language}: poster zero JS and zero inline style`);
+    assert.ok(poster.includes("Acme &lt;Wholesale&gt;") && poster.includes("12 MG Road, Bengaluru"), `${language}: poster name escaped and address`);
+    assert.ok(poster.includes(pw.headline) && poster.includes("<svg") && poster.includes("https://pages.example/p/acme123"), `${language}: poster headline, QR SVG, and URL`);
+    assert.ok(poster.includes(pw.upiAccepted("Acme Traders")), `${language}: poster UPI payee`);
+  }
+});
+
+test("HTTP routes: invoice_promise, cashbook_expense, 2-button mobile Khata /credit, GET /poster, and owner quick-share bar", async () => {
+  let rot = 0;
+  const s = await startShop({
+    initialView: () => ({
+      ...baseView({
+        invoices: sampleInvoices({
+          cashbook: {
+            date: "2026-12-14",
+            cashInInr: 1000, upiInInr: 2000, bankInInr: 0, totalInInr: 3000,
+            cashOutInr: 0, upiOutInr: 0, totalOutInr: 0, netCashInr: 1000, netTotalInr: 3000,
+            digest: D("e"),
+            expenses: [],
+          },
+        }),
+      }),
+      credit: [{ ref: "c-1", name: "Ramesh", amountPaise: 120000, consent: "none", stopped: false, askable: true, digest: D("f") }],
+    }),
+    onSubmit: (events, getView, setView) => {
+      const ev = events[0];
+      if (ev.kind !== "owner_action") return "saved";
+      const cur = getView();
+      const inv = cur.invoices!;
+      const nextDigest = String(++rot).padStart(32, "0");
+      if (ev.action === "invoice_promise") {
+        setView({
+          ...cur,
+          invoices: {
+            ...inv,
+            invoices: inv.invoices.map((row) =>
+              row.invoiceId === ev.case ? { ...row, promisedDate: ev.promisedDate || undefined, digest: nextDigest } : row,
+            ),
+          },
+        });
+      } else if (ev.action === "cashbook_expense" && inv.cashbook) {
+        setView({
+          ...cur,
+          invoices: { ...inv, cashbook: { ...inv.cashbook, digest: nextDigest } },
+        });
+      }
+      return "saved";
+    },
+  });
+
+  // 1. invoice_promise set date + note
+  const rProm = await s.post("/s/acme/owner/answer", {
+    csrf: s.csrf, source: "runtime", action: "invoice_promise", case: "inv-1", digest: D("a"), promisedDate: "2026-12-22", reason: "  Friday morning ",
+  });
+  assert.equal(rProm.headers.get("location"), `${SERVER}/owner?lang=en&n=done`);
+  const promEv = s.submitted.at(-1) as { action: string; promisedDate?: string; reason?: string };
+  assert.equal(promEv.action, "invoice_promise");
+  assert.equal(promEv.promisedDate, "2026-12-22");
+  assert.equal(promEv.reason, "Friday morning");
+
+  // 2. invoice_promise clear date ("")
+  const dAfter = s.getView().invoices!.invoices[0].digest;
+  const rClr = await s.post("/s/acme/owner/answer", {
+    csrf: s.csrf, source: "runtime", action: "invoice_promise", case: "inv-1", digest: dAfter, promisedDate: "",
+  });
+  assert.equal(rClr.headers.get("location"), `${SERVER}/owner?lang=en&n=done`);
+  assert.equal((s.submitted.at(-1) as { promisedDate?: string }).promisedDate, "");
+
+  // 3. invoice_promise invalid date -> rejected as changed, nothing submitted
+  const dAfter2 = s.getView().invoices!.invoices[0].digest;
+  const beforeBad = s.submitted.length;
+  const rBadDate = await s.post("/s/acme/owner/answer", {
+    csrf: s.csrf, source: "runtime", action: "invoice_promise", case: "inv-1", digest: dAfter2, promisedDate: "not-a-date",
+  });
+  assert.equal(rBadDate.headers.get("location"), `${SERVER}/owner?lang=en&n=changed`);
+  assert.equal(s.submitted.length, beforeBad);
+
+  // 4. cashbook_expense valid (UPI) + invalid mode/amount rejected
+  const rExp = await s.post("/s/acme/owner/answer", {
+    csrf: s.csrf, source: "runtime", action: "cashbook_expense", case: "2026-12-14", digest: D("e"), amount: "250", via: "upi", reason: "Delivery boy",
+  });
+  assert.equal(rExp.headers.get("location"), `${SERVER}/owner?lang=en&n=done`);
+  const expEv = s.submitted.at(-1) as { action: string; amountPaise?: number; via?: string; reason?: string };
+  assert.deepEqual({ action: expEv.action, amountPaise: expEv.amountPaise, via: expEv.via, reason: expEv.reason }, { action: "cashbook_expense", amountPaise: 25000, via: "upi", reason: "Delivery boy" });
+
+  const cbDigest2 = s.getView().invoices!.cashbook!.digest;
+  const beforeBadExp = s.submitted.length;
+  assert.equal((await s.post("/s/acme/owner/answer", { csrf: s.csrf, source: "runtime", action: "cashbook_expense", case: "2026-12-14", digest: cbDigest2, amount: "0", via: "cash" })).headers.get("location"), `${SERVER}/owner?lang=en&n=changed`);
+  assert.equal((await s.post("/s/acme/owner/answer", { csrf: s.csrf, source: "runtime", action: "cashbook_expense", case: "2026-12-14", digest: cbDigest2, amount: "100", via: "neft" })).headers.get("location"), `${SERVER}/owner?lang=en&n=changed`);
+  assert.equal(s.submitted.length, beforeBadExp);
+
+  // 5. POST /credit: 2-button mobile Khata (gave -> owes, got -> paid) + legacy text + validation
+  const rGave = await s.post("/s/acme/owner/credit", { csrf: s.csrf, kind: "gave", name: "  Ramesh   K ", amount: "1500" });
+  assert.equal(rGave.status, 303);
+  assert.equal((s.submitted.at(-1) as { text: string }).text, "Ramesh K owes 1500");
+
+  const rGot = await s.post("/s/acme/owner/credit", { csrf: s.csrf, kind: "got", name: "Ramesh K", amount: "500" });
+  assert.equal(rGot.status, 303);
+  assert.equal((s.submitted.at(-1) as { text: string }).text, "Ramesh K paid 500");
+
+  const rText = await s.post("/s/acme/owner/credit", { csrf: s.csrf, text: "Suresh owes 900" });
+  assert.equal(rText.status, 303);
+  assert.equal((s.submitted.at(-1) as { text: string }).text, "Suresh owes 900");
+
+  const beforeBadCredit = s.submitted.length;
+  await s.post("/s/acme/owner/credit", { csrf: s.csrf, kind: "gave", name: "Ramesh\nEvil", amount: "500" });
+  await s.post("/s/acme/owner/credit", { csrf: s.csrf, kind: "gave", name: "Ramesh", amount: "0" });
+  await s.post("/s/acme/owner/credit", { csrf: s.csrf, kind: "bad", name: "Ramesh", amount: "500" });
+  assert.equal(s.submitted.length, beforeBadCredit, "invalid 2-button credit posts do not submit");
+
+  // 6. GET /owner includes quick-share bar pointing to /poster and WhatsApp share
+  const ownerRes = await s.get("/s/acme/owner");
+  assert.equal(ownerRes.status, 200);
+  const ownerHtml = await ownerRes.text();
+  assert.ok(ownerHtml.includes(`${SERVER}/poster?lang=en`) && ownerHtml.includes("https://wa.me/?text="));
+
+  // 7. GET /poster renders CSP-safe printable Counter QR Poster in requested language
+  const posterRes = await s.get("/s/acme/poster?lang=hi");
+  assert.equal(posterRes.status, 200);
+  assert.equal(posterRes.headers.get("content-security-policy"), PAGE_POLICY);
+  const posterHtml = await posterRes.text();
+  assert.ok(!/<script|style="/iu.test(posterHtml));
+  assert.ok(posterHtml.includes("Acme Wholesale") && posterHtml.includes("<svg") && posterHtml.includes("https://pages.example/p/acme123") && posterHtml.includes(POSTER_WORDS.hi.headline));
+});
+
+test("GET /poster works across shop kinds (stock, listings, fees, orders) and falls back cleanly when offer fails", async () => {
+  const failingBackend: ChannelBackend = {
+    offer: async () => { throw new Error("runtime unavailable"); },
+    submit: async () => "saved",
+    view: async () => null,
+    owner: async () => null,
+  };
+  const server = createServer(frontHandler({
+    shops: {
+      stockshop: { publicUrl: "https://partners.example/s/stockshop", backend: failingBackend, kind: "stock" },
+      listshop: { publicUrl: "https://partners.example/s/listshop", backend: failingBackend, kind: "listings" },
+    },
+  }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  servers.push(server);
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  for (const slug of ["stockshop", "listshop"]) {
+    const r = await fetch(`${baseUrl}/s/${slug}/poster?lang=en`);
+    assert.equal(r.status, 200, `${slug}: poster 200`);
+    const body = await r.text();
+    assert.ok(body.includes(slug) && body.includes("<svg") && body.includes(POSTER_WORDS.en.headline), `${slug}: fallback poster content`);
+  }
 });

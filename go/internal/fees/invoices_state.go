@@ -28,24 +28,56 @@ const (
 	BatchCancelled = "cancelled"
 )
 
+// InvoicePaymentNote records the most recent owner-marked payment on an invoice for one-tap WhatsApp receipts.
+type InvoicePaymentNote struct {
+	AmountInr    int64  `json:"amountInr"`
+	Via          string `json:"via"`
+	AtMs         int64  `json:"atMs"`
+	RemainingInr int64  `json:"remainingInr"`
+	PaymentID    string `json:"paymentId"`
+}
+
+// CashbookInflow records one daily cashbook inflow (cash, UPI, NEFT, or bank transfer).
+type CashbookInflow struct {
+	ID        string `json:"id"`
+	Date      string `json:"date"` // YYYY-MM-DD in shop timezone
+	AmountInr int64  `json:"amountInr"`
+	Via       string `json:"via"` // "cash", "upi", "neft", "bank"
+	Note      string `json:"note"`
+	AtMs      int64  `json:"atMs"`
+}
+
+// CashbookExpense records one daily cashbook outflow (cash or UPI expense).
+type CashbookExpense struct {
+	ID        string `json:"id"`
+	Date      string `json:"date"` // YYYY-MM-DD in shop timezone
+	AmountInr int64  `json:"amountInr"`
+	Via       string `json:"via"` // "cash" or "upi"
+	Note      string `json:"note"`
+	AtMs      int64  `json:"atMs"`
+}
+
 // InvoiceRecord is one B2B invoice tracked by the invoices desk.
 type InvoiceRecord struct {
-	InvoiceID           string   `json:"invoiceId"`
-	InvoiceNo           string   `json:"invoiceNo"`
-	BuyerName           string   `json:"buyerName"`
-	BuyerPhone          string   `json:"buyerPhone"`
-	Language            string   `json:"language,omitempty"`
-	AmountInr           int64    `json:"amountInr"`
-	DueDate             string   `json:"dueDate"` // YYYY-MM-DD
-	BillFileID          string   `json:"billFileId,omitempty"`
-	Status              string   `json:"status"`
-	DisputeReason       string   `json:"disputeReason,omitempty"`
-	DisputedAtMs        *int64   `json:"disputedAtMs,omitempty"`
-	DueRef              string   `json:"dueRef"`
-	LastApprovedBatchID string   `json:"lastApprovedBatchId,omitempty"`
-	RemindersSent       int64    `json:"remindersSent,omitempty"`
-	LastReminderAtMs    *int64   `json:"lastReminderAtMs,omitempty"`
-	SentDates           []string `json:"sentDates,omitempty"`
+	InvoiceID           string              `json:"invoiceId"`
+	InvoiceNo           string              `json:"invoiceNo"`
+	BuyerName           string              `json:"buyerName"`
+	BuyerPhone          string              `json:"buyerPhone"`
+	Language            string              `json:"language,omitempty"`
+	AmountInr           int64               `json:"amountInr"`
+	DueDate             string              `json:"dueDate"` // YYYY-MM-DD
+	BillFileID          string              `json:"billFileId,omitempty"`
+	Status              string              `json:"status"`
+	DisputeReason       string              `json:"disputeReason,omitempty"`
+	DisputedAtMs        *int64              `json:"disputedAtMs,omitempty"`
+	PromisedDate        string              `json:"promisedDate,omitempty"`
+	PromisedNote        string              `json:"promisedNote,omitempty"`
+	LastPayment         *InvoicePaymentNote `json:"lastPayment,omitempty"`
+	DueRef              string              `json:"dueRef"`
+	LastApprovedBatchID string              `json:"lastApprovedBatchId,omitempty"`
+	RemindersSent       int64               `json:"remindersSent,omitempty"`
+	LastReminderAtMs    *int64              `json:"lastReminderAtMs,omitempty"`
+	SentDates           []string            `json:"sentDates,omitempty"`
 }
 
 // InvoiceBatchApproval binds an owner's approval to a specific batch ID, date, exact invoice IDs, and rupee total.
@@ -66,8 +98,11 @@ type InvoiceBatchApproval struct {
 type InvoicesState struct {
 	Invoices    []*InvoiceRecord        `json:"invoices"`
 	Batches     []*InvoiceBatchApproval `json:"batches"`
+	Inflows     []*CashbookInflow       `json:"inflows,omitempty"`
+	Expenses    []*CashbookExpense      `json:"expenses,omitempty"`
 	NextInvoice int64                   `json:"nextInvoice"`
 	NextBatch   int64                   `json:"nextBatch"`
+	NextExpense int64                   `json:"nextExpense,omitempty"`
 }
 
 func (s *Store) invoicesOf(create bool) *InvoicesState {
@@ -79,6 +114,9 @@ func (s *Store) invoicesOf(create bool) *InvoicesState {
 			}
 			if st.NextBatch < 1 {
 				st.NextBatch = 1
+			}
+			if st.NextExpense < 1 {
+				st.NextExpense = 1
 			}
 			if st.Invoices == nil {
 				st.Invoices = []*InvoiceRecord{}
@@ -95,6 +133,7 @@ func (s *Store) invoicesOf(create bool) *InvoicesState {
 			Batches:     []*InvoiceBatchApproval{},
 			NextInvoice: 1,
 			NextBatch:   1,
+			NextExpense: 1,
 		}
 	}
 	return s.invoices
@@ -173,6 +212,15 @@ func (st *InvoicesState) nextInvoiceID() string {
 func (st *InvoicesState) nextBatchID() string {
 	id := fmt.Sprintf("batch-%d", st.NextBatch)
 	st.NextBatch++
+	return id
+}
+
+func (st *InvoicesState) nextExpenseID() string {
+	if st.NextExpense < 1 {
+		st.NextExpense = 1
+	}
+	id := fmt.Sprintf("exp-%d", st.NextExpense)
+	st.NextExpense++
 	return id
 }
 

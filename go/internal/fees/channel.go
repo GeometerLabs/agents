@@ -381,7 +381,7 @@ func (k *channelKit) Owner(sv runtime.KitState, sn *runtime.Snap, entries []stor
 		out["credit"] = creditRows(st) // the credit book (credit.go): who owes what, the owner's alone; left out for a centre without it, so its view is as it was
 	}
 	if s.Invoices != nil {
-		invView, oneTap := ownerInvoicesView(s, st, k.kit.Ports.WhatsApp == nil)
+		invView, oneTap := ownerInvoicesView(s, st, k.kit.Ports.WhatsApp == nil, now)
 		out["invoices"] = invView
 		if len(oneTap) > 0 {
 			out["oneTap"] = oneTap

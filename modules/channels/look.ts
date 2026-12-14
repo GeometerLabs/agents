@@ -220,6 +220,26 @@ const OWNER = `
 .inv-msg { background: var(--plain-bg); color: var(--ink); padding: 9px 12px; border-radius: 12px; font-size: .92rem; white-space: pre-line; margin: 8px 0; }
 .inv-form { display: grid; gap: 8px; margin: 8px 0 14px; }
 .inv-form label { display: block; font-weight: 600; font-size: .95rem; }
+.inv-promise { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 6px; }
+.inv-receipt { margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.inv-receipt .acts { margin-top: 6px; }
+.inv-more { margin-top: 10px; border-top: 1px solid var(--line); }
+.inv-more summary { display: list-item; padding: 10px 0; cursor: pointer; font-weight: 650; font-size: .95rem; }
+.inv-more .acts { margin-top: 8px; }
+.cash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 10px; margin: 10px 0 12px; }
+.cash-cell { background: var(--plain-bg); border-radius: 12px; padding: 10px 12px; }
+.cash-cell h4 { margin: 0 0 6px; font-size: .92rem; color: var(--soft); }
+.cash-cell p { margin: 2px 0; font-size: .95rem; display: flex; justify-content: space-between; gap: 8px; }
+.cash-net { background: var(--ok-bg); border-left: 5px solid var(--ok); border-radius: 12px; padding: 10px 12px; margin: 10px 0 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; align-items: baseline; }
+.cash-net b { font-size: 1.15rem; }
+.khata-quick { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 12px 0; display: grid; gap: 10px; }
+.khata-quick label { display: block; font-weight: 650; font-size: .95rem; }
+.khata-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.khata-btns button { flex: 1 1 9rem; margin: 0; }
+.share-bar { margin-top: 22px; }
+.share-bar h2 { margin-top: 0; }
+.share-bar .acts { margin-top: 10px; }
+.share-bar .btn { flex: 1 1 11rem; margin: 0; }
 .bal-badge { display: inline-block; margin-top: 6px; }
 .calm { display: flex; gap: 10px; align-items: center; padding: 14px; border-radius: 16px; background: var(--ok-bg); color: var(--ink); }
 .calm::before { content: ""; flex: none; width: .8em; height: .8em; border-radius: 50%; background: var(--m-well); }
@@ -355,10 +375,32 @@ const VOICE = `
 .rec-note i { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); flex: none; }
 `;
 
+const POSTER = `
+body.poster { background: var(--paper); padding: 20px 16px 32px; }
+.poster-card { max-width: 30rem; margin: 0 auto; background: var(--card); border: 2px solid var(--ink); border-radius: 20px; padding: 26px 22px; text-align: center; }
+.poster-card h1 { margin: 0 0 6px; font-size: 1.85rem; }
+.poster-card .where { margin: 0 0 16px; color: var(--soft); font-size: 1rem; }
+.poster-headline { margin: 0 0 18px; font-size: 1.15rem; font-weight: 700; color: var(--green); }
+.poster-qr { display: grid; justify-items: center; margin: 0 auto 16px; }
+.poster-qr svg { width: 260px; height: 260px; max-width: 100%; height: auto; display: block; padding: 12px; background: #ffffff; border: 1px solid var(--line2); border-radius: 14px; }
+.poster-url { margin: 0 0 10px; font-weight: 700; font-size: 1rem; word-break: break-all; }
+.poster-upi { display: inline-block; margin: 6px 0 0; padding: 6px 14px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-weight: 700; font-size: .95rem; }
+.poster-tools { max-width: 30rem; margin: 16px auto 0; text-align: center; }
+.poster-tools .langs { justify-content: center; margin: 0 0 10px; }
+@media print {
+  @page { margin: 12mm; }
+  body.poster { background: #ffffff; padding: 0; }
+  .poster-card { max-width: none; border: 2px solid #000000; border-radius: 12px; padding: 20mm 14mm; break-inside: avoid; }
+  .poster-qr svg { width: 72mm; height: 72mm; border-color: #000000; }
+  .no-print { display: none !important; }
+}
+`;
+
 /** The style sheets, shrunk once. Each page puts its own in a <style> (the pages' policy allows inline styles only). */
 export const CUSTOMER_CSS = min(CORE + CUSTOMER);
 export const OWNER_CSS = min(CORE + DARK + OWNER);
 export const CHAT_CSS = min(CORE + DARK + CHAT);
+export const POSTER_CSS = min(CORE + POSTER);
 /** Hold to talk's own rules (the button, the hint, the red note): added only to a page whose shop has a voice service, so a shop without one carries nothing of it. */
 /** The install prompt's rules (W3): added only to a page served through the Streetlist door, which is the only page that has the slot. */
 export const CHAT_INSTALL_CSS = min(INSTALL);

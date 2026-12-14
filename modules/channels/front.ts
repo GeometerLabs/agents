@@ -50,6 +50,7 @@ import { OWNER, PAGE } from "./words.ts";
 import { bookingPage, statusPage } from "./page.ts";
 import { bookingIcs } from "./ics.ts";
 import { ownerLinkGone, ownerPage } from "./owner-page.ts";
+import { counterPosterPage } from "./poster.ts";
 import { CREDIT_TEXT_MAX } from "./owner-credit.ts";
 import type { OwnerPageInput } from "./owner-page.ts";
 import { LEAVE_PAGE } from "./words-leave.ts";
@@ -364,8 +365,8 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     const checkOnly = rest === "/api/v1/check" && (shop.kind === "stock" || shop.kind === "fees" || shop.kind === "listings");
     // a listings-only shop's own address (its page link, its QR code) is its storefront: "What we have"
     if (shop.kind === "listings" && rest === "/") return redirect(res, `${shop.publicUrl}/shop`);
-    if ((shop.kind === "stock" || shop.kind === "listings") && !ownerPath && rest !== "/qr.svg" && !checkOnly) return sendHtml(res, 404, "<!doctype html><p>There is nothing here.</p>");
-    if ((shop.kind === "orders" || shop.kind === "fees") && !ownerPath && rest !== "/qr.svg" && !checkOnly) {
+    if ((shop.kind === "stock" || shop.kind === "listings") && !ownerPath && rest !== "/qr.svg" && rest !== "/poster" && !checkOnly) return sendHtml(res, 404, "<!doctype html><p>There is nothing here.</p>");
+    if ((shop.kind === "orders" || shop.kind === "fees") && !ownerPath && rest !== "/qr.svg" && rest !== "/poster" && !checkOnly) {
       const args: RouteArgs = { req, res, url, shop, name, rest, method, address, ...(pages ? { pages } : {}) };
       return shop.kind === "orders" ? orderRoute(kit, args, orderOpsOf(name, shop)) : feeRoute(kit, args);
     }
@@ -426,6 +427,30 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
       res.writeHead(200, { "content-type": "image/svg+xml", "content-length": Buffer.byteLength(svg), "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff", "content-security-policy": PAGE_POLICY });
       res.end(svg);
       return;
+    }
+    if (rest === "/poster" && method === "GET") {
+      if (!limiter.take("read", address)) return tooMany();
+      const qrTarget = pages?.pageUrl ?? `${shop.publicUrl}/`;
+      let shopName = name;
+      let shopAddress: string | undefined;
+      let upiPayee: string | undefined;
+      let offeredLanguages: readonly Language[] = LANGUAGES;
+      try {
+        const offered = shop.kind === "orders" && shop.backend.orderOffer
+          ? await shop.backend.orderOffer()
+          : shop.kind === "fees" && shop.backend.feesOffer
+            ? await shop.backend.feesOffer()
+            : await shop.backend.offer({});
+        if (offered?.shop?.name) shopName = offered.shop.name;
+        if (offered?.shop?.address) shopAddress = offered.shop.address;
+        if (offered?.shop?.payment?.kind === "upi" && offered.shop.payment.payee) upiPayee = offered.shop.payment.payee;
+        if (offered?.shop?.languages && offered.shop.languages.length > 0) offeredLanguages = offered.shop.languages;
+      } catch {
+        // Fallback cleanly to the shop slug if the offer read is unavailable for this shop kind.
+      }
+      const asked = url.searchParams.get("lang");
+      const language: Language = asked && LANGUAGES.includes(asked as Language) ? asked as Language : languageOf(req, url, offeredLanguages);
+      return sendHtml(res, 200, counterPosterPage({ shopName, qrTarget, posterUrl: `${shop.publicUrl}/poster`, language, ...(shopAddress ? { address: shopAddress } : {}), ...(upiPayee ? { upiPayee } : {}) }));
     }
     if (rest === "/" && method === "GET") {
       if (!limiter.take("read", address)) return tooMany();
@@ -585,7 +610,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     } catch { return false; }
   };
   /** One answer, to the authority it belongs to. The result names what happened; nothing is done unless the authority found exactly what was shown. */
-  async function ownerAnswer(shop: FrontShop, token: OwnerCred, state: NonNullable<Awaited<ReturnType<typeof ownerState>>>, a: { source?: unknown; action?: unknown; case?: unknown; digest?: unknown; amount?: unknown; via?: unknown; reason?: unknown }): Promise<OwnerResult> {
+  async function ownerAnswer(shop: FrontShop, token: OwnerCred, state: NonNullable<Awaited<ReturnType<typeof ownerState>>>, a: { source?: unknown; action?: unknown; case?: unknown; digest?: unknown; amount?: unknown; via?: unknown; reason?: unknown; promisedDate?: unknown }): Promise<OwnerResult> {
     const action = typeof a.action === "string" ? a.action : ""; const theCase = typeof a.case === "string" ? a.case : ""; const digest = typeof a.digest === "string" ? a.digest : "";
     if (!/^[0-9a-f]{32}$/u.test(digest)) return "changed";
     try {
@@ -667,7 +692,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
         }
         return "sent";
       }
-      if (action === "invoice_paid" || action === "invoice_dispute" || action === "invoice_clear" || action === "invoice_stop") {
+      if (action === "invoice_paid" || action === "invoice_dispute" || action === "invoice_clear" || action === "invoice_stop" || action === "invoice_promise") {
         const row = state.view.invoices?.invoices.find((inv) => inv.invoiceId === theCase && inv.digest === digest);
         if (!row) return "changed";
         if (action === "invoice_paid") {
@@ -688,6 +713,13 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
           if (row.status !== "disputed") return "changed";
           const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
           if (r === "refused") return "denied_link";
+        } else if (action === "invoice_promise") {
+          if (row.status !== "open" || row.balanceInr <= 0) return "changed";
+          const rawDate = typeof a.promisedDate === "string" ? a.promisedDate.trim() : "";
+          if (rawDate !== "" && !/^\d{4}-\d{2}-\d{2}$/u.test(rawDate)) return "changed";
+          const reason = typeof a.reason === "string" ? a.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 120) : "";
+          const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest, promisedDate: rawDate, ...(reason ? { reason } : {}) }], token);
+          if (r === "refused") return "denied_link";
         } else {
           if (row.optedOut) return "changed";
           const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest }], token);
@@ -697,6 +729,27 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
         while (Date.now() <= deadline) {
           const now = await shop.backend.owner(token);
           if (!now || !now.invoices?.invoices.some((inv) => inv.invoiceId === theCase && inv.digest === digest)) return "done";
+          await new Promise((r2) => setTimeout(r2, 200));
+        }
+        return "sent";
+      }
+      if (action === "cashbook_expense") {
+        const cb = state.view.invoices?.cashbook;
+        if (!cb || cb.date !== theCase || cb.digest !== digest) return "changed";
+        const typed = typeof a.amount === "string" || typeof a.amount === "number" ? String(a.amount).trim() : "";
+        if (!/^[1-9]\d{0,7}$/u.test(typed)) return "changed";
+        const amountPaise = Number(typed) * 100;
+        if (amountPaise < 100 || amountPaise > 10_000_000_00) return "changed";
+        const rawVia = typeof a.via === "string" ? a.via.trim().toLowerCase() : "";
+        if (rawVia !== "" && rawVia !== "cash" && rawVia !== "upi") return "changed";
+        const via: "cash" | "upi" = rawVia === "upi" ? "upi" : "cash";
+        const reason = typeof a.reason === "string" ? a.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 120) : "";
+        const r = await shop.backend.submit([{ kind: "owner_action", id: randomUUID(), action, case: theCase, digest, amountPaise, via, ...(reason ? { reason } : {}) }], token);
+        if (r === "refused") return "denied_link";
+        const deadline = Date.now() + (options.waitMs ?? 3_000);
+        while (Date.now() <= deadline) {
+          const now = await shop.backend.owner(token);
+          if (!now || now.invoices?.cashbook?.digest !== digest) return "done";
           await new Promise((r2) => setTimeout(r2, 200));
         }
         return "sent";
@@ -1027,7 +1080,19 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
       if (!state.view.credit) return sendHtml(res, 404, "<!doctype html><p>There is nothing here.</p>");
       const form = new URLSearchParams((await readBody(req, MAX_FORM)) ?? "");
       if (!csrfOk(form.get("csrf"))) return sendHtml(res, 403, "<!doctype html><p>Forms from another page are refused.</p>");
-      const text = (form.get("text") ?? "").trim();
+      let text = (form.get("text") ?? "").trim();
+      if (text.length === 0) {
+        const kind = form.get("kind");
+        const rawName = form.get("name") ?? "";
+        const amount = (form.get("amount") ?? "").trim();
+        if (!/[\r\n\u0000-\u001f\u007f]/u.test(rawName)) {
+          const cleanName = rawName.replace(/\s+/gu, " ").trim();
+          const verb = kind === "gave" ? "owes" : kind === "got" ? "paid" : undefined;
+          if (verb && cleanName.length >= 1 && cleanName.length <= 60 && /^[1-9]\d{0,6}$/u.test(amount)) {
+            text = `${cleanName} ${verb} ${amount}`;
+          }
+        }
+      }
       if (text.length === 0 || text.length > CREDIT_TEXT_MAX) return redirect(res, `${base}/?lang=${language}#credit-h`);
       const r = await shop.backend.submit([{ kind: "owner_message", id: randomUUID(), text }], token);
       if (r === "refused") return gone();
@@ -1115,7 +1180,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     if (sub === "/answer") {
       const form = new URLSearchParams((await readBody(req, MAX_FORM)) ?? "");
       if (!csrfOk(form.get("csrf"))) return sendHtml(res, 403, "<!doctype html><p>Forms from another page are refused.</p>");
-      const result = await ownerAnswer(shop, token, state, { source: form.get("source"), action: form.get("action"), case: form.get("case"), digest: form.get("digest"), amount: form.get("amount"), via: form.get("via"), reason: form.get("reason") });
+      const result = await ownerAnswer(shop, token, state, { source: form.get("source"), action: form.get("action"), case: form.get("case"), digest: form.get("digest"), amount: form.get("amount"), via: form.get("via"), reason: form.get("reason"), promisedDate: form.get("promisedDate") });
       return redirect(res, `${base}?lang=${language}&n=${result}`);
     }
     const n = url.searchParams.get("n");
@@ -1141,7 +1206,7 @@ export function frontHandler(options: FrontOptions): (req: IncomingMessage, res:
     const alerts = pushState ? ownerAlertsBox({ base, language, key: pushState.key, state: pushState.state, ...(o.csrf ? { csrf: o.csrf } : {}), bare: true }) : undefined;
     // item 11i: the owner's app shows the character in the shop's real mood (all five moods: this is the owner's own view)
     const facePic = state.view.app ? shop.character?.()?.picture(state.view.app.face, "svg") : undefined;
-    return sendHtml(res, 200, withBanner(ownerPage({ base, language, view: state.view, relayAsks: state.relayAsks, ...(typeof token === "object" && "session" in token && shop.backend.accountantFiles ? { exportLinks: { base: `${base}/accounting` } } : {}), ...(leave ? { leave } : {}), ...(app && shop.backend.ownerStock ? { stockLink: { href: `${base}/stock?lang=${language}`, label: STOCK_LINE_WORDS[language].title } } : {}), ...(app && shop.backend.ownerListings ? { listingsLink: { href: `${base}/listings?lang=${language}`, label: LISTING_WORDS[language].owner.link } } : {}), ...(facePic ? { picture: svgDataUri(facePic.bytes) } : {}), ...(notice ? { notice } : {}), ...(o.csrf ? { csrf: o.csrf } : {}), ...(o.signOut ? { signOut: o.signOut } : {}), ...(shop.backend.limits ? { limitsLink: { href: `${base}/limits?lang=${language}`, label: LIMITS_PAGE_WORDS[language].title } } : {}), ...(ownSession && shop.backend.phones ? { phonesLink: { href: `${base}/phones?lang=${language}`, label: PHONES_WORDS[language].link } } : {}), ...(nonce ? { nonce } : {}), ...(shop.pages?.()?.partner ? { partner: shop.pages()!.partner! } : {}), ...(pushState ? { alertPhones: pushState.state.phones } : {}), ...(url.searchParams.get("first") === "1" ? { firstSignIn: true } : {}), ...(alerts ? { alerts } : {}) }), banner), { "x-robots-tag": "noindex", ...(nonce ? { "content-security-policy": appPolicy(base, nonce) } : {}) });
+    return sendHtml(res, 200, withBanner(ownerPage({ base, language, view: state.view, relayAsks: state.relayAsks, publicShopUrl: shop.publicUrl, ...(shop.pages?.()?.pageUrl ? { shareShopUrl: shop.pages()!.pageUrl! } : {}), ...(typeof token === "object" && "session" in token && shop.backend.accountantFiles ? { exportLinks: { base: `${base}/accounting` } } : {}), ...(leave ? { leave } : {}), ...(app && shop.backend.ownerStock ? { stockLink: { href: `${base}/stock?lang=${language}`, label: STOCK_LINE_WORDS[language].title } } : {}), ...(app && shop.backend.ownerListings ? { listingsLink: { href: `${base}/listings?lang=${language}`, label: LISTING_WORDS[language].owner.link } } : {}), ...(facePic ? { picture: svgDataUri(facePic.bytes) } : {}), ...(notice ? { notice } : {}), ...(o.csrf ? { csrf: o.csrf } : {}), ...(o.signOut ? { signOut: o.signOut } : {}), ...(shop.backend.limits ? { limitsLink: { href: `${base}/limits?lang=${language}`, label: LIMITS_PAGE_WORDS[language].title } } : {}), ...(ownSession && shop.backend.phones ? { phonesLink: { href: `${base}/phones?lang=${language}`, label: PHONES_WORDS[language].link } } : {}), ...(nonce ? { nonce } : {}), ...(shop.pages?.()?.partner ? { partner: shop.pages()!.partner! } : {}), ...(pushState ? { alertPhones: pushState.state.phones } : {}), ...(url.searchParams.get("first") === "1" ? { firstSignIn: true } : {}), ...(alerts ? { alerts } : {}) }), banner), { "x-robots-tag": "noindex", ...(nonce ? { "content-security-policy": appPolicy(base, nonce) } : {}) });
   }
 
   return (req, res) => {

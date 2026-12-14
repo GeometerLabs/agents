@@ -56,19 +56,21 @@ export type ChannelRequest = ChannelBook | ChannelOrder | ChannelFee | ChannelOt
  * cards: `card_yes` / `card_no`, whose case is the card's id ("c-3") and whose digest is the card's own. A card's answer goes through the same binding as a tap on
  * WhatsApp (modules/assistant/cards.ts judgeCard): one use, and the action read again from the store must still have the card's digest.
  */
-export const OWNER_ACTIONS = ["received", "refunded", "kept", "approve", "deny", "retry", "card_yes", "card_no", "send_link", "revoke_link", "cash", "bank", "present", "absent", "answered", "got_it", "send_again", "try_now", "cancel_order", "collected", "credit_ask", "invoice_prepare", "invoice_approve", "invoice_send", "invoice_paid", "invoice_dispute", "invoice_clear", "invoice_stop"] as const;
+export const OWNER_ACTIONS = ["received", "refunded", "kept", "approve", "deny", "retry", "card_yes", "card_no", "send_link", "revoke_link", "cash", "bank", "present", "absent", "answered", "got_it", "send_again", "try_now", "cancel_order", "collected", "credit_ask", "invoice_prepare", "invoice_approve", "invoice_send", "invoice_paid", "invoice_dispute", "invoice_clear", "invoice_stop", "invoice_promise", "cashbook_expense"] as const;
 export type OwnerActionName = (typeof OWNER_ACTIONS)[number];
 export interface OwnerAction {
   kind: "owner_action"; id: string; action: OwnerActionName; case: string; digest: string;
   /**
-   * Fees ("cash", "bank") and Invoices ("invoice_paid"): the owner marks only THIS much received by hand (a part), in paise, always whole rupees. Left out: the whole balance.
+   * Fees ("cash", "bank"), Invoices ("invoice_paid"), and Cashbook ("cashbook_expense"): whole rupees, as paise. Left out on fees/invoices: the whole balance.
    * The agent checks it against the balance shown; the front only checks its shape.
    */
   amountPaise?: number;
-  /** Invoices ("invoice_paid"): payment mode recorded by the owner. */
+  /** Invoices ("invoice_paid") and Cashbook ("cashbook_expense"): payment mode recorded by the owner. */
   via?: "neft" | "upi" | "cash" | "bank";
-  /** Invoices ("invoice_dispute"): optional dispute reason typed by the owner. */
+  /** Invoices ("invoice_dispute", "invoice_promise") and Cashbook ("cashbook_expense"): optional note or reason typed by the owner. */
   reason?: string;
+  /** Invoices ("invoice_promise"): promised-to-pay date (YYYY-MM-DD), or empty string to clear. */
+  promisedDate?: string;
 }
 
 /**
@@ -149,12 +151,27 @@ export function checkChannelEvent(raw: unknown): { ok: true; event: ChannelEvent
     if (typeof raw.case !== "string" || !CASE_ID.test(raw.case)) return { ok: false, error: 'An owner_action names its case ("b-3").' };
     if ((raw.action === "card_yes" || raw.action === "card_no") && !CARD_ID.test(raw.case)) return { ok: false, error: 'A card\'s answer names the card ("c-3").' };
     if (typeof raw.digest !== "string" || !DIGEST.test(raw.digest)) return { ok: false, error: "An owner_action carries the digest of the action as it was shown (32 hex digits)." };
-    // a part of a fee or invoice marked received by hand: whole rupees, as paise; any other action ignores it
-    const part = (raw.action === "cash" || raw.action === "bank" || raw.action === "invoice_paid") && raw.amountPaise !== undefined;
+    // a part of a fee or invoice marked received by hand, or a cashbook expense: whole rupees, as paise; any other action ignores it
+    const needsAmount = raw.action === "cashbook_expense";
+    const part = (raw.action === "cash" || raw.action === "bank" || raw.action === "invoice_paid" || needsAmount) && raw.amountPaise !== undefined;
+    if (needsAmount && !part) return { ok: false, error: "A cashbook expense needs a whole number of rupees, given as paise (amountPaise)." };
     if (part && (typeof raw.amountPaise !== "number" || !Number.isInteger(raw.amountPaise) || raw.amountPaise < 100 || raw.amountPaise > 10_000_000_00 || raw.amountPaise % 100 !== 0)) return { ok: false, error: "A part marked received is a whole number of rupees, given as paise (amountPaise)." };
-    const via = raw.action === "invoice_paid" && typeof raw.via === "string" && (raw.via === "neft" || raw.via === "upi" || raw.via === "cash" || raw.via === "bank") ? raw.via : undefined;
-    const reason = raw.action === "invoice_dispute" && typeof raw.reason === "string" ? raw.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 200) : "";
-    return { ok: true, event: { kind: "owner_action", id: raw.id, action: raw.action as OwnerActionName, case: raw.case, digest: raw.digest, ...(part ? { amountPaise: raw.amountPaise as number } : {}), ...(via ? { via } : {}), ...(reason ? { reason } : {}) } };
+    const via = (raw.action === "invoice_paid" && typeof raw.via === "string" && (raw.via === "neft" || raw.via === "upi" || raw.via === "cash" || raw.via === "bank"))
+      || (raw.action === "cashbook_expense" && typeof raw.via === "string" && (raw.via === "cash" || raw.via === "upi"))
+      ? raw.via : undefined;
+    if (raw.action === "cashbook_expense" && raw.via !== undefined && via === undefined) return { ok: false, error: 'A cashbook expense mode is "cash" or "upi" (via).' };
+    const maxReason = raw.action === "invoice_dispute" ? 200 : 120;
+    const reason = (raw.action === "invoice_dispute" || raw.action === "invoice_promise" || raw.action === "cashbook_expense") && typeof raw.reason === "string"
+      ? raw.reason.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, maxReason)
+      : "";
+    let promisedDate: string | undefined;
+    if (raw.action === "invoice_promise" && raw.promisedDate !== undefined) {
+      if (typeof raw.promisedDate !== "string" || (raw.promisedDate !== "" && !DATE.test(raw.promisedDate))) {
+        return { ok: false, error: "A promised date is YYYY-MM-DD or empty to clear (promisedDate)." };
+      }
+      promisedDate = raw.promisedDate;
+    }
+    return { ok: true, event: { kind: "owner_action", id: raw.id, action: raw.action as OwnerActionName, case: raw.case, digest: raw.digest, ...(part ? { amountPaise: raw.amountPaise as number } : {}), ...(via ? { via } : {}), ...(reason ? { reason } : {}), ...(promisedDate !== undefined ? { promisedDate } : {}) } };
   }
   // item 11f: only the kind and the id are read; anything else sent with it (a number above all) is dropped, never used
   if (raw.kind === "owner_signin") return { ok: true, event: { kind: "owner_signin", id: raw.id } };

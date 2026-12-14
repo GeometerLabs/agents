@@ -204,7 +204,7 @@ func (a *Agent) onOwnerAction(ev map[string]any) error {
 		}
 		a.pageAction(nil, outcome, action, notes, map[string]any{"case": caseID})
 		return nil
-	case "invoice_prepare", "invoice_approve", "invoice_send", "invoice_paid", "invoice_dispute", "invoice_clear", "invoice_stop":
+	case "invoice_prepare", "invoice_approve", "invoice_send", "invoice_paid", "invoice_dispute", "invoice_clear", "invoice_stop", "invoice_promise", "cashbook_expense":
 		return a.onOwnerInvoiceAction(ev)
 	}
 	var item *ownerItem

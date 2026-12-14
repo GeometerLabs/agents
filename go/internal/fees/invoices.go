@@ -128,6 +128,8 @@ func (a *Agent) syncInvoiceFromDue(d *Due) {
 	}
 	if d.State == Paid && inv.Status != InvoicePaidVerified && inv.Status != InvoicePaidOwnerMarked {
 		inv.Status = InvoicePaidVerified
+		inv.PromisedDate = ""
+		inv.PromisedNote = ""
 		a.log(d, inv.BuyerPhone, "invoice_paid", "confirmed", map[string]any{"invoiceId": inv.InvoiceID, "via": "verified_gateway"}, logMore{
 			refs:  map[string]string{"invoiceId": inv.InvoiceID, "invoiceNo": inv.InvoiceNo, "via": "verified_gateway"},
 			notes: "verified gateway payment settled invoice; future reminders permanently stopped",
@@ -235,6 +237,13 @@ func (a *Agent) eligibleInvoicesForDate(today zone.Date, includeAllOpen bool) []
 		}
 		due := a.store.Due(inv.DueRef)
 		if due == nil || due.State != Open || balancePaise(due) <= 0 {
+			continue
+		}
+		if inv.PromisedDate != "" {
+			if todayStr < inv.PromisedDate {
+				continue
+			}
+			out = append(out, inv)
 			continue
 		}
 		if includeAllOpen {
@@ -381,7 +390,7 @@ func (a *Agent) dispatchInvoiceBatch(batch *InvoiceBatchApproval) {
 		facts := language.Facts{
 			AmountsInr: []float64{float64(bal)},
 			Links:      links,
-			Literals:   []string{a.settings.Invoices.CompanyName, inv.InvoiceNo, inv.InvoiceID, inv.BuyerName, inv.DueDate, inv.BillFileID},
+			Literals:   []string{a.settings.Invoices.CompanyName, inv.InvoiceNo, inv.InvoiceID, inv.BuyerName, inv.DueDate, inv.PromisedDate, inv.BillFileID, a.settings.Payment.UpiID, a.settings.Payment.Payee},
 		}
 		sent := a.sayDirectCustomer(due, inv.BuyerPhone, "inv_reminder", invMetaReminder, text, facts, sayOpts{
 			reminder:   true,
@@ -621,13 +630,32 @@ func (a *Agent) invoicesOwnerMessage(m messaging.InboundMessage) (bool, error) {
 		if via == "" {
 			via = "neft"
 		}
+		nowMs := a.now()
 		payID := fmt.Sprintf("owner-%s-%d", inv.InvoiceID, len(due.Payments)+1)
 		due.Payments = append(due.Payments, CountedPayment{ID: payID, AmountPaise: paidInr * 100, LinkID: CashLink})
 		rem := balanceInr(due)
 		if rem <= 0 {
 			due.State = Paid
 			inv.Status = InvoicePaidOwnerMarked
+			inv.PromisedDate = ""
+			inv.PromisedNote = ""
 		}
+		inv.LastPayment = &InvoicePaymentNote{
+			AmountInr:    paidInr,
+			Via:          via,
+			AtMs:         nowMs,
+			RemainingInr: rem,
+			PaymentID:    payID,
+		}
+		loc := zone.LocalParts(nowMs, a.settings.Timezone)
+		st.Inflows = append(st.Inflows, &CashbookInflow{
+			ID:        payID,
+			Date:      fmt.Sprintf("%04d-%02d-%02d", loc.Year, loc.Month, loc.Day),
+			AmountInr: paidInr,
+			Via:       via,
+			Note:      fmt.Sprintf("%s (%s)", inv.BuyerName, inv.InvoiceNo),
+			AtMs:      nowMs,
+		})
 		a.post(accounting.MoneyEvent{Kind: "payment_received", Case: strp(due.ID), PaymentID: payID, AmountPaise: paidInr * 100}, func(m map[string]string) {
 			a.log(due, inv.BuyerPhone, ActMarked, "confirmed", map[string]any{
 				"invoiceId": inv.InvoiceID, "amountInr": paidInr, "remainingInr": rem, "via": via,

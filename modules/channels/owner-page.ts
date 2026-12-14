@@ -46,6 +46,7 @@ import { LEAVE_PAGE } from "./words-leave.ts";
 import type { OwnerFileState } from "./owner-file.ts";
 import type { PagesFile } from "./pages-file.ts";
 import { ICON, OWNER_CSS, themeScript, themeSwitch } from "./look.ts";
+import { POSTER_WORDS } from "./poster.ts";
 import { OWNER_LOOK } from "./words-look.ts";
 import type { TagKey, Tone } from "./words-look.ts";
 
@@ -90,6 +91,10 @@ export interface OwnerPageInput {
   leave?: { file: OwnerFileState; csrf?: string };
   /** Item 11i: the character's picture in the shop's mood now, as a data: address (front.ts reads it from the shop's own pictures). Left out: none drawn yet. */
   picture?: string;
+  /** The shop's public URL (without trailing slash), for the Counter QR poster link and WhatsApp share card. */
+  publicShopUrl?: string;
+  /** The stable public link shared in WhatsApp messages (e.g. pages.pageUrl); defaults to `${publicShopUrl}/`. */
+  shareShopUrl?: string;
 }
 
 /** One answer button: posts what it stands for and the digest of what the page shows. */
@@ -228,6 +233,12 @@ ${v.upcoming.length > 0 ? html`<ul class="rows">${v.upcoming.map((u) => html`<li
   const alertsLine = o.alertPhones === undefined || leadAlerts ? "" : o.alertPhones > 0
     ? html`<p class="note alerts-line" role="status">${first.alertsOn(o.alertPhones)}</p>`
     : html`<p class="notice alerts-line" role="status">${first.alertsOff} <a href="#alerts-h">${first.alertsTurnOn}</a></p>`;
+  const shareBar = o.publicShopUrl ? (() => {
+    const pw = POSTER_WORDS[o.language];
+    const shopLink = o.shareShopUrl ?? `${o.publicShopUrl}/`;
+    const waShare = `https://wa.me/?text=${encodeURIComponent(pw.shareMessage(v.shop.name, shopLink))}`;
+    return html`<section class="card share-bar" aria-labelledby="share-h"><h2 id="share-h">${pw.shareTitle}</h2><div class="acts"><a class="btn quiet" href="${o.publicShopUrl}/poster?lang=${o.language}" target="_blank" rel="noopener noreferrer">${pw.printPoster}</a><a class="btn wa" href="${waShare}" target="_blank" rel="noopener noreferrer">${pw.shareOnWa}</a></div></section>`;
+  })() : "";
   return `<!doctype html>${html`<html lang="${o.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="strict-origin">
 <title>${w.title(v.shop.name)}</title><style>${raw(OWNER_CSS)}</style>${appHead}${script ? html`<script nonce="${o.nonce!}">${raw(script)}</script>` : ""}</head><body class="app">
 <header class="head"><div class="wrap"><div class="head-in">${head}</div>${o.nonce ? raw(themeSwitch(OWNER_LOOK[o.language].theme)) : ""}</div></header>
@@ -248,6 +259,7 @@ ${app ? raw(talkBox({ base: o.base, language: o.language, lines: app.talk, assis
 ${o.alerts && !leadAlerts ? raw(o.alerts) : ""}
 ${o.listingsLink ? html`<p><a href="${o.listingsLink.href}">${o.listingsLink.label}</a></p>` : ""}
 ${o.stockLink ? html`<p><a href="${o.stockLink.href}">${o.stockLink.label}</a></p>` : ""}
+${shareBar}
 ${o.leave ? leaveSection(o, o.leave) : ""}
 ${o.limitsLink ? html`<p><a href="${o.limitsLink.href}">${o.limitsLink.label}</a></p>` : ""}
 ${o.phonesLink ? html`<p><a href="${o.phonesLink.href}">${o.phonesLink.label}</a></p>` : ""}

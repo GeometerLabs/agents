@@ -21,15 +21,26 @@ const W: Record<Language, Words> = {
 };
 export const OWNER_CREDIT_WORDS = W;
 
+export interface KhataWords { nameLabel: string; namePlaceholder: string; amountLabel: string; gave: string; got: string; orType: string }
+export const OWNER_KHATA_WORDS: Record<Language, KhataWords> = {
+  en: { nameLabel: "Customer name", namePlaceholder: "Ramesh", amountLabel: "Amount (₹)", gave: "+ Gave credit", got: "+ Got payment", orType: "Or type a line" },
+  hi: { nameLabel: "ग्राहक का नाम", namePlaceholder: "रमेश", amountLabel: "राशि (₹)", gave: "+ उधार दिया", got: "+ पैसा मिला", orType: "या एक लाइन लिखें" },
+  ml: { nameLabel: "ഉപഭോക്താവിന്റെ പേര്", namePlaceholder: "രമേശ്", amountLabel: "തുക (₹)", gave: "+ കടം കൊടുത്തു", got: "+ പണം കിട്ടി", orType: "അല്ലെങ്കിൽ ഒരു വരി എഴുതുക" },
+  kn: { nameLabel: "ಗ್ರಾಹಕರ ಹೆಸರು", namePlaceholder: "ರಮೇಶ್", amountLabel: "ಮೊತ್ತ (₹)", gave: "+ ಸಾಲ ಕೊಟ್ಟೆ", got: "+ ಹಣ ಬಂತು", orType: "ಅಥವಾ ಒಂದು ಸಾಲು ಬರೆಯಿರಿ" },
+};
+
 /** The longest words the box takes (the runtime reads one entry at a time). */
 export const CREDIT_TEXT_MAX = 200;
 
 /** `button(action, case, digest, label, quiet)` is owner-page.ts's own answer button (the form with its CSRF field); `base` and `csrf` make the box's form. */
 export function creditSection(rows: OwnerCreditRow[], language: Language, base: string, csrf: string | undefined, button: (action: string, c: string, digest: string, label: string, quiet?: boolean) => Raw): Raw {
   const w = W[language];
-  const box = html`<form method="post" action="${base}/credit" class="part">${csrf ? html`<input type="hidden" name="csrf" value="${csrf}">` : ""}<label>${w.boxLabel} <input name="text" type="text" maxlength="${CREDIT_TEXT_MAX}" placeholder="${w.boxExample}" required autocomplete="off"></label> <button class="yes" type="submit">${w.write}</button></form>`;
+  const kw = OWNER_KHATA_WORDS[language];
+  const csrfInput = csrf ? html`<input type="hidden" name="csrf" value="${csrf}">` : "";
+  const quick = html`<form method="post" action="${base}/credit" class="khata-quick">${csrfInput}<label>${kw.nameLabel}<input name="name" type="text" maxlength="60" placeholder="${kw.namePlaceholder}" required autocomplete="off"></label><label>${kw.amountLabel}<input name="amount" type="number" inputmode="numeric" min="1" max="9999999" step="1" required></label><div class="khata-btns"><button class="yes" type="submit" name="kind" value="gave">${kw.gave}</button><button class="no" type="submit" name="kind" value="got">${kw.got}</button></div></form>`;
+  const box = html`<form method="post" action="${base}/credit" class="part">${csrfInput}<label>${kw.orType} <input name="text" type="text" maxlength="${CREDIT_TEXT_MAX}" placeholder="${w.boxExample}" required autocomplete="off"></label> <button class="yes" type="submit">${w.write}</button></form>`;
   const list = rows.length > 0
     ? rows.map((r) => html`<div class="item s-${r.stopped ? "plain" : r.consent === "yes" ? "ok" : "wait"}"><div class="top"><span class="stamp">${w.state[r.stopped ? "stopped" : r.consent]}</span>${r.amountPaise > 0 ? html`<span class="amt">${formatInr(r.amountPaise / 100)}</span>` : ""}</div><p>${r.name}</p>${r.askable ? html`<div class="acts">${button("credit_ask", r.ref, r.digest, w.ask)}</div>` : ""}</div>`)
     : html`<p class="calm">${w.none}</p>`;
-  return html`<h2 id="credit-h">${w.title}</h2><p class="note">${w.note}</p>${box}${list}`;
+  return html`<h2 id="credit-h">${w.title}</h2><p class="note">${w.note}</p>${quick}${box}${list}`;
 }

@@ -173,7 +173,7 @@ func (a *Agent) OwnsCase(ref string) bool {
 	if feeRef.MatchString(ref) || parentRefRe.MatchString(ref) || (a.credit() && a.store.creditOf(false).byRef(ref) != nil) {
 		return true
 	}
-	if a.invoices() && (invCaseRefRe.MatchString(ref) || invBatchCaseRefRe.MatchString(ref) || invSendCaseRefRe.MatchString(ref) || ref == "invoices") {
+	if a.invoices() && (invCaseRefRe.MatchString(ref) || invBatchCaseRefRe.MatchString(ref) || invSendCaseRefRe.MatchString(ref) || ref == "invoices" || cashbookCaseRefRe.MatchString(ref)) {
 		return true
 	}
 	for _, x := range ownerItems(a.settings, a.store) {
@@ -190,6 +190,7 @@ var (
 	invCaseRefRe      = regexp.MustCompile(`^inv-\d+$`)
 	invBatchCaseRefRe = regexp.MustCompile(`^batch-\d+$`)
 	invSendCaseRefRe  = regexp.MustCompile(`^batch-\d+:inv-\d+$`)
+	cashbookCaseRefRe = regexp.MustCompile(`^(?:cashbook|\d{4}-\d{2}-\d{2})$`)
 )
 
 // TakesChannel: a fee's page pays or says it paid.
