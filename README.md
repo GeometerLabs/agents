@@ -1,3 +1,8 @@
+> **Status: Superseded / Consolidated (Geometer 2.0 Revamp — 21 Dec 2026)**
+> This repository is retained intact pending post-release archival verification; existing sources have not been deleted.
+> **Successor repositories:** [`geometer-sdk`](https://github.com/GeometerLabs/geometer-sdk) (examples, OpenAPI kit, IDE plugin, Go explore) and [`streetlist`](https://github.com/GeometerLabs/streetlist) (`shop-desk/` templates, modules, prices, bundle).
+> See **[REVAMP_MIGRATION.md](REVAMP_MIGRATION.md)** for the full destination map, salvage baseline, and pre-archival recovery checklist.
+
 # Geometer agents
 
 **Verifiable transaction governance for AI agents.** Whenever an AI agent touches money or commitments, you need deterministic rules outside the LLM and cryptographic proof of what happened — with approvals bound to exact actions, hard caps, consent boundaries, crash-safe SQLite state, verifiable audit trails, and stand-in fault checks you can run locally in two commands with no paid account.
